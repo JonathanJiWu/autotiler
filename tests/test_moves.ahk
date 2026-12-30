@@ -1,0 +1,184 @@
+; The user moves and resizes windows by hand, apps move themselves, and screens come and go.
+#Include harness.ahk
+
+Test("dropping a window on another one swaps them", DropSwaps)
+Test("dropping a window on its own tile puts it back", DropOnItself)
+Test("dropping a window on the empty portrait screen fills that screen", JoinEmptyScreen)
+Test("dropped on the upper half of the portrait screen, it goes on top", JoinAbove)
+Test("dropped on the lower half of the portrait screen, it goes below", JoinBelow)
+Test("dropping a window on a full screen swaps it with the one under the pointer", FullScreenSwaps)
+Test("a maximized window dragged to the other screen joins that screen", DragMaximized)
+Test("Win+Right swaps with the last window", SnapRight)
+Test("Win+Shift+Right moves the window to the other screen", OtherScreenByKeyboard)
+Test("a window that jumps to the other screen by itself is put back", NotTheUser)
+Test("a background window that moves while you type is put back", NotTheActiveWindow)
+Test("dragging the edge between two windows resizes both", ResizeRightEdge)
+Test("dragging a window's left edge works as well", ResizeLeftEdge)
+Test("a hand-made split is reset when a window joins", ResizeThenJoin)
+Test("nobody is squeezed away by a resize", ResizeTooFar)
+Test("an app that keeps moving itself is left alone after a few tries", Insists)
+Test("windows of a screen that is switched off return when it comes back", ScreenAway)
+Test("a game that changes the resolution does not shuffle the windows behind it", GameResolution)
+Test("a window that closes while you drag it does not stop the tiler", ClosedWhileDragging)
+Test("nothing moves while you are dragging", CalmWhileDragging)
+Finish()
+
+DropSwaps() {
+    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
+    Drag(a, 2200, 700)
+    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+}
+
+DropOnItself() {
+    a := Open("A"), b := Open("B"), Settle()
+    Loop 8 {
+        Drag(a, 500, 100 * A_Index)
+    }
+    Expect(At(a) At(b), LEFT RIGHT)
+}
+
+JoinEmptyScreen() {
+    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
+    Drag(a, 3000, 500)
+    Expect(At(a), TALL, "A")
+    Expect(At(b) At(c), LEFT RIGHT, "B, C spread out")
+}
+
+JoinAbove() {
+    a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), Settle()
+    Drag(a, 3000, 100)
+    Expect(At(a) At(d), TOP BOTTOM)
+}
+
+JoinBelow() {
+    a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), Settle()
+    Drag(a, 3000, 1500)
+    Expect(At(d) At(a), TOP BOTTOM)
+}
+
+FullScreenSwaps() {
+    a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), e := Open("E"), Settle()
+    Drag(a, 3000, 1500)
+    Expect(At(d) At(a), TOP BOTTOM, "portrait screen: D, A")
+    Expect(At(e) At(b) At(c), THIRD1 THIRD2 THIRD3, "big screen: E, B, C")
+}
+
+DragMaximized() {
+    a := Open("A"), b := Open("B"), Settle()
+    WinMaximize(a), Settle()
+    OnMoveSize(0xA, a)
+    WinRestore(a), WinMove(2700, 300, 600, 500, a)
+    Fake.pointer := {x: 3000, y: 310}
+    OnMoveSize(0xB, a), Settle()
+    Expect(At(a) At(b), TALL FULL)
+}
+
+SnapRight() {
+    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
+    MoveByKeyboard(a, 1280, 0, 1280, 1440, true)
+    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+}
+
+OtherScreenByKeyboard() {
+    a := Open("A"), b := Open("B"), Settle()
+    MoveByKeyboard(a, 2700, 100, 600, 500)
+    Expect(At(a) At(b), TALL FULL)
+}
+
+NotTheUser() {
+    a := Open("A"), b := Open("B"), Settle()
+    Fake.active := a
+    WinMove(2700, 100, 600, 500, a), Settle()
+    Expect(At(a) At(b), LEFT RIGHT)
+}
+
+NotTheActiveWindow() {
+    a := Open("A"), b := Open("B"), Settle()
+    Fake.active := b, Fake.input := true
+    WinMove(2700, 100, 600, 500, a), Settle()
+    Expect(At(a) At(b), LEFT RIGHT)
+}
+
+ResizeRightEdge() {
+    a := Open("A"), b := Open("B"), Settle()
+    Stretch(a, 0, 0, 1600, 1440)
+    Expect(At(a) At(b), "(0,0 1600x1440)(1600,0 960x1440)")
+}
+
+ResizeLeftEdge() {
+    a := Open("A"), b := Open("B"), Settle()
+    Stretch(b, 1000, 0, 1560, 1440)
+    Expect(At(a) At(b), "(0,0 1000x1440)(1000,0 1560x1440)")
+}
+
+ResizeThenJoin() {
+    a := Open("A"), b := Open("B"), Settle()
+    Stretch(a, 0, 0, 1600, 1440)
+    c := Open("C"), Settle()
+    Expect(At(a) At(b) At(c), THIRD1 THIRD2 THIRD3)
+}
+
+ResizeTooFar() {
+    a := Open("A"), b := Open("B", "+MinSize" (400 - 2 * (SysGet(32) + SysGet(92))) "x200"), Settle()
+    Stretch(a, 0, 0, 2550, 1440)
+    Expect(At(a) At(b), "(0,0 2160x1440)(2160,0 400x1440)")
+}
+
+Insists() {
+    a := Open("A"), b := Open("B"), Settle()
+    back := 0
+    MoveBack() {
+        if (!IsSame(VisibleRect(a), {x: 700, y: 300, w: 500, h: 400})) {
+            back += 1
+            WinMove(700, 300, 500, 400, a)
+        }
+    }
+    SetTimer(MoveBack, 30)
+    Loop 60 {
+        Tidy(), Sleep(30)
+    }
+    SetTimer(MoveBack, 0)
+    Expect(back >= 2 && back <= 7, true, "it had to move itself back " back " times")
+    Expect(At(b), RIGHT, "its neighbor stays put")
+}
+
+ScreenAway() {
+    global monitors
+    a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), e := Open("E"), Settle()
+    monitors := [BIG_MONITOR]
+    WinMove(300, 300, 700, 600, d), WinMove(400, 400, 700, 600, e)    ; Windows moves them to the screen that is left
+    Fake.active := d, Fake.input := true, Settle()
+    Expect(At(d) At(e), "(300,300 700x600)(400,400 700x600)", "left alone meanwhile")
+    Expect(At(a) At(b) At(c), THIRD1 THIRD2 THIRD3, "the others keep their tiles")
+    monitors := [BIG_MONITOR, PORTRAIT_MONITOR], Settle()
+    Expect(At(d) At(e), TOP BOTTOM, "back again")
+}
+
+GameResolution() {
+    global monitors
+    a := Open("A"), b := Open("B"), Settle()
+    game := Win("Game", "-Resize -Caption", "x0 y0 w2560 h1440 NA"), Fake.active := game, Settle()
+    small := {l: 0, t: 0, r: 1920, b: 1080}
+    monitors := [{full: small, work: small}, PORTRAIT_MONITOR], WinMove(0, 0, 1920, 1080, game), Settle()
+    Expect(At(a) At(b), LEFT RIGHT, "while the game runs")
+    monitors := [BIG_MONITOR, PORTRAIT_MONITOR], Close(game), Fake.active := 0, Settle()
+    Expect(At(a) At(b), LEFT RIGHT, "afterwards")
+}
+
+ClosedWhileDragging() {
+    a := Open("A"), b := Open("B"), Settle()
+    OnMoveSize(0xA, a), Close(a), Settle()
+    Expect(At(b), FULL)
+}
+
+CalmWhileDragging() {
+    a := AppWindow("A"), Fake.desk[a] := "one", b := Open("B"), Settle()
+    before := At(b)
+    PostMessage(0x112, 0xF010, 0,, a), Sleep(100)    ; Alt+Space, Move: a real move, in another program
+    OnMoveSize(0xA, a)
+    c := Open("C"), Settle()
+    Expect(At(b), before, "B while A is being moved")
+    PostMessage(0x1F, 0, 0,, a), Sleep(100)          ; done
+    OnMoveSize(0xB, a), Settle()
+    Expect(At(b) != before, true, "B makes room afterwards")
+}

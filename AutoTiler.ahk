@@ -78,6 +78,7 @@ NOT_GAMES := ["blender.exe"]
 ;   target          the tile it was last sent to, or 0
 ;   rest            where it came to rest, or 0 while it is on its way
 ;   tries           how often it has been sent to this tile
+;   strikes, strikeAt    how often it has left its tile by itself, and since when that is counted
 ;   cloakedAt       since when it has been invisible without being hidden, or 0
 ; }
 places := Map()
@@ -94,6 +95,9 @@ Tidy() {
     wasCritical := Critical()    ; A shortcut pressed meanwhile waits until this is done
     try {
         UsePixels()
+        if (IsDragging()) {
+            return    ; Its end calls again
+        }
         screens := GetScreens()
         layout := ""
         for screen in screens {
@@ -102,6 +106,9 @@ Tidy() {
         if (layout != lastScreens) {
             lastScreens := layout
             screensSince := A_TickCount
+            for hwnd, place in places {
+                place.rest := 0    ; Windows moves windows around now. That does not count as the user's doing
+            }
         }
         desk := Desktops.CurrentId()
         if (desk != lastDesk) {
@@ -215,7 +222,35 @@ Arrange(desk, screens, windows, adopt := false) {
     for hwnd in windows {
         present[hwnd] := true
     }
-    groups := Map()    ; screen key -> its windows, in order
+    groups := GroupsOf(desk, screens, present)
+    if (FollowTheUser(desk, screens, groups)) {
+        groups := GroupsOf(desk, screens, present)
+    }
+    noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt)
+
+    covered := CoveredScreen(screens)
+    for screen in screens {
+        group := groups[screen.key]
+        if (group.Length && screen.key != covered) {
+            tiles := TilesFor(desk, screen, group)
+            for i, hwnd in group {
+                PutInPlace(hwnd, places[hwnd], tiles[i])
+            }
+        }
+    }
+    return noRoom
+}
+
+; The screen that a full-screen program in front covers, or "". A game may change its resolution; the windows behind it
+; wait until it is done.
+CoveredScreen(screens) {
+    hwnd := Sys.Active()
+    return IsFullscreen(hwnd) ? ScreenOf(hwnd, screens).key : ""
+}
+
+; The windows that are in the grid now, in order, for each screen: screen key -> [window]
+GroupsOf(desk, screens, present) {
+    groups := Map()
     for screen in screens {
         groups[screen.key] := []
     }
@@ -228,19 +263,7 @@ Arrange(desk, screens, windows, adopt := false) {
             }    ; Otherwise its screen is away, and it is left alone until the screen returns
         }
     }
-
-    noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt)
-
-    for screen in screens {
-        group := groups[screen.key]
-        if (group.Length) {
-            tiles := TilesFor(desk, screen, group)
-            for i, hwnd in group {
-                PutInPlace(hwnd, places[hwnd], tiles[i])
-            }
-        }
-    }
-    return noRoom
+    return groups
 }
 
 ; Finds a place for the windows that are not in the grid yet
@@ -292,7 +315,7 @@ PlaceNewcomers(desk, screens, groups, windows, adopt) {
 }
 
 Join(hwnd, desk, key, order, groups) {
-    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, cloakedAt: 0}
+    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, strikes: 0, strikeAt: 0, cloakedAt: 0}
     AddInOrder(groups[key], hwnd)
     if (waiting.Has(hwnd)) {
         waiting.Delete(hwnd)
@@ -363,9 +386,10 @@ TilesFor(desk, screen, group) {
     return layouts[key].tiles
 }
 
-; Brings a window to its tile. Asks again if it does not get there, and settles for less if it insists on its own size.
+; Brings a window to its tile. Asks again if it does not get there, and settles for less if it insists on its own size
+; or keeps moving away.
 PutInPlace(hwnd, place, tile) {
-    static MAX_TRIES := 3
+    static MAX_TRIES := 3, MAX_STRIKES := 5
 
     place.cloakedAt := 0
     if (IsMaximized(hwnd) || IsFullscreen(hwnd)) {
@@ -380,6 +404,17 @@ PutInPlace(hwnd, place, tile) {
         place.target := tile
         place.rest := 0
         place.tries := 0
+        place.strikes := 0
+    }
+    if (place.rest && !IsSame(rect, place.rest)) {    ; It has left its tile by itself
+        if (place.strikes <= MAX_STRIKES && A_TickCount - place.strikeAt > 10000) {
+            place.strikes := 0
+            place.strikeAt := A_TickCount
+        }
+        place.strikes += 1
+        if (place.strikes > MAX_STRIKES) {
+            place.rest := rect
+        }
     }
     if (IsSame(rect, tile) || (place.rest && IsSame(rect, place.rest))) {
         place.rest := rect
@@ -392,6 +427,165 @@ PutInPlace(hwnd, place, tile) {
     } else {
         place.rest := rect
     }
+}
+
+; =========================
+; WHEN THE USER MOVES A WINDOW
+; =========================
+
+dragged := 0    ; {hwnd, from}: the window the user is moving or resizing right now, and where it was
+dropped := 0    ; {hwnd, from, x, y}: the window the user has just let go, where it was, and where the pointer is
+
+; Windows reports that the user starts (0xA) or stops (0xB) moving or resizing a window
+OnMoveSize(event, hwnd) {
+    static EVENT_SYSTEM_MOVESIZESTART := 0xA
+    global dragged, dropped
+
+    UsePixels()
+    if (event = EVENT_SYSTEM_MOVESIZESTART) {
+        dragged := {hwnd: hwnd, from: VisibleRect(hwnd)}
+    } else if (dragged && dragged.hwnd = hwnd) {
+        Sys.Cursor(&x, &y)
+        dropped := {hwnd: hwnd, from: dragged.from, x: x, y: y}
+        dragged := 0
+        Kick(10)
+    }
+}
+
+; Is a move or resize still going on? Asks Windows, because the report that it has ended never comes if the window closes.
+IsDragging() {
+    static GUI_INMOVESIZE := 0x2
+    global dragged
+
+    if (dragged) {
+        info := Buffer(72, 0)
+        NumPut("UInt", info.Size, info)
+        thread := DllCall("GetWindowThreadProcessId", "Ptr", dragged.hwnd, "Ptr", 0, "UInt")
+        if (thread && DllCall("GetGUIThreadInfo", "UInt", thread, "Ptr", info) && NumGet(info, 4, "UInt") & GUI_INMOVESIZE) {
+            return true
+        }
+        dragged := 0
+    }
+    return false
+}
+
+; If the user has moved or resized a window of the grid, changes the places to match. Returns whether it did.
+FollowTheUser(desk, screens, groups) {
+    global dropped
+
+    if (dropped) {
+        done := dropped
+        dropped := 0
+        hwnd := done.hwnd
+        rect := VisibleRect(hwnd)
+        if (!rect || !IsInGroups(hwnd, desk, groups) || IsMaximized(hwnd) || IsSame(rect, done.from)) {
+            return false
+        }
+        places[hwnd].rest := 0    ; Wherever it goes now, it has to be put in its tile
+        if (IsResize(done.from, rect)) {
+            return ShareOut(hwnd, rect, desk, screens, groups)
+        }
+        return MoveInGrid(hwnd, done.x, done.y, desk, screens, groups)
+    }
+
+    ; Win+Arrow and Win+Shift+Arrow move the active window without reporting it. Other moves are the app's own doing.
+    hwnd := Sys.Active()
+    if (!hwnd || !IsInGroups(hwnd, desk, groups) || !places[hwnd].rest || IsMaximized(hwnd) || IsFullscreen(hwnd)) {
+        return false
+    }
+    rect := VisibleRect(hwnd)
+    if (!rect || IsSame(rect, places[hwnd].rest) || !Sys.RecentInput()) {
+        return false
+    }
+    if (ScreenOf(hwnd, screens).key = places[hwnd].screen && !Sys.IsSnapped(hwnd)) {
+        return false
+    }
+    places[hwnd].rest := 0
+    return MoveInGrid(hwnd, rect.x + rect.w // 2, rect.y + rect.h // 2, desk, screens, groups)
+}
+
+IsInGroups(hwnd, desk, groups) => IsInGrid(hwnd, desk) && groups.Has(places[hwnd].screen)
+
+; A resize leaves the opposite edges where they are; a move does not
+IsResize(from, to) {
+    sameX := Abs(from.x - to.x) <= 2 || Abs(from.x + from.w - to.x - to.w) <= 2
+    sameY := Abs(from.y - to.y) <= 2 || Abs(from.y + from.h - to.y - to.h) <= 2
+    return sameX && sameY
+}
+
+; Gives a window the tile at a point. On its own screen, or on one that is full, it swaps with the window there.
+MoveInGrid(hwnd, x, y, desk, screens, groups) {
+    place := places[hwnd]
+    screen := ScreenAt(screens, x, y)
+    group := groups[screen.key]
+    at := TileAt(layouts.Get(desk "|" screen.key, 0), group, screen, x, y)
+    if (screen.key = place.screen || group.Length >= screen.cap) {
+        other := places[group[at]]
+        order := place.order, key := place.screen
+        place.order := other.order, place.screen := other.screen
+        other.order := order, other.screen := key
+        return true
+    }
+
+    place.screen := screen.key
+    place.order := NextOrder()
+    if (group.Length) {
+        tile := layouts[desk "|" screen.key].tiles[at]
+        if (screen.across ? x > tile.x + tile.w // 2 : y > tile.y + tile.h // 2) {
+            at += 1    ; Past the middle of that window, so behind it
+        }
+        if (at <= group.Length) {
+            after := places[group[at]].order
+            place.order := at > 1 ? (places[group[at - 1]].order + after) / 2 : after - 0.5
+        }
+    }
+    return true
+}
+
+; The number of the window whose tile contains a point
+TileAt(layout, group, screen, x, y) {
+    if (layout && layout.tiles.Length = group.Length) {
+        for i, tile in layout.tiles {
+            if (screen.across ? x < tile.x + tile.w : y < tile.y + tile.h) {
+                return i
+            }
+        }
+    }
+    return group.Length
+}
+
+; The user has resized a window: its neighbors take up the difference
+ShareOut(hwnd, rect, desk, screens, groups) {
+    static LEAST := 100
+
+    screen := ScreenByKey(screens, places[hwnd].screen)
+    key := desk "|" screen.key
+    group := groups[screen.key]
+    if (group.Length < 2 || !layouts.Has(key) || layouts[key].tiles.Length != group.Length) {
+        return false
+    }
+    sizes := []
+    at := 0
+    for i, tile in layouts[key].tiles {
+        sizes.Push(screen.across ? tile.w : tile.h)
+        if (group[i] = hwnd) {
+            at := i
+            start := screen.across ? rect.x - tile.x : rect.y - tile.y
+            end := screen.across ? rect.x + rect.w - tile.x - tile.w : rect.y + rect.h - tile.y - tile.h
+        }
+    }
+    if (at > 1) {
+        start := Max(LEAST - sizes[at - 1], Min(start, sizes[at] - LEAST))
+        sizes[at - 1] += start
+        sizes[at] -= start
+    }
+    if (at < group.Length) {
+        end := Max(LEAST - sizes[at], Min(end, sizes[at + 1] - LEAST))
+        sizes[at] += end
+        sizes[at + 1] -= end
+    }
+    shares[key] := sizes
+    return true
 }
 
 ; =========================
@@ -774,6 +968,26 @@ class Sys {
             }
         }
         return list    ; Incomplete if a monitor disappeared just now; the next look will be right
+    }
+
+    static Active() => WinExist("A")
+
+    static Cursor(&x, &y) {
+        point := Buffer(8, 0)
+        DllCall("GetCursorPos", "Ptr", point)
+        x := NumGet(point, 0, "Int")
+        y := NumGet(point, 4, "Int")
+    }
+
+    ; Has the user pressed a key or moved the mouse in the last second or so?
+    static RecentInput() => A_TimeIdle < 1500
+
+    ; Has a window been snapped to an edge, for example with Win+Left?
+    static IsSnapped(hwnd) {
+        try {
+            return DllCall("IsWindowArranged", "Ptr", hwnd)
+        }
+        return false    ; This Windows version cannot tell
     }
 
     ; The programs that Windows itself has recognized as games on this PC (lowercase paths)

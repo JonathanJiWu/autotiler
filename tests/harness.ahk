@@ -123,6 +123,10 @@ class Fake {
     static desk := Map()       ; window -> id of its desktop
     static works := true       ; false: the desktop service does not answer
     static actions := []       ; what the tiler did to the session
+    static active := 0         ; the active window
+    static input := false      ; has the user just pressed or moved something?
+    static pointer := {x: 0, y: 0}
+    static snapped := false    ; does Windows say the window is snapped to an edge?
 
     static Reset() {
         this.ids := ["one"]
@@ -130,6 +134,9 @@ class Fake {
         this.desk := Map()
         this.works := true
         this.actions := []
+        this.active := 0
+        this.input := false
+        this.snapped := false
     }
 
     static IndexOf(hwnd) {
@@ -190,12 +197,12 @@ Close(hwnd) => GuiFromHwnd(hwnd).Destroy()
 ; Lets the tiler work until nothing has changed for a while
 Settle() {
     calm := 0
-    Loop 50 {
+    Loop 80 {
         before := AllRects()
         Tidy()
-        Sleep(30)
+        Sleep(15)
         calm := (AllRects() = before) ? calm + 1 : 0
-    } until (calm >= 4)
+    } until (calm >= 5)
 }
 
 AllRects() {
@@ -223,3 +230,40 @@ LEFT := "(0,0 1280x1440)", RIGHT := "(1280,0 1280x1440)"
 THIRD1 := "(0,0 853x1440)", THIRD2 := "(853,0 854x1440)", THIRD3 := "(1707,0 853x1440)"
 TALL := "(2560,-255 1080x1920)"
 TOP := "(2560,-255 1080x960)", BOTTOM := "(2560,705 1080x960)"
+
+; ---------------------------------------------------------------- what the user does
+
+Replace(Sys, {
+    Active: (this) => Fake.active,
+    Cursor: (this, &x, &y) => (x := Fake.pointer.x, y := Fake.pointer.y),
+    RecentInput: (this) => Fake.input,
+    IsSnapped: (this, hwnd) => Fake.snapped
+})
+
+; Drags a window by its title bar and lets go with the pointer at a point
+Drag(hwnd, x, y) {
+    rect := VisibleRect(hwnd)
+    OnMoveSize(0xA, hwnd)
+    WinMove(x - rect.w // 2, y - 10,,, hwnd)
+    Fake.pointer := {x: x, y: y}
+    OnMoveSize(0xB, hwnd)
+    Settle()
+}
+
+; Drags an edge of a window until the window covers the given area
+Stretch(hwnd, x, y, w, h) {
+    OnMoveSize(0xA, hwnd)
+    WinMove(x, y, w, h, hwnd)
+    Fake.pointer := {x: x + w, y: y + h // 2}
+    OnMoveSize(0xB, hwnd)
+    Settle()
+}
+
+; Moves the active window with a keyboard shortcut of Windows, such as Win+Shift+Right
+MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
+    Fake.active := hwnd
+    Fake.input := true
+    Fake.snapped := snapped
+    WinMove(x, y, w, h, hwnd)
+    Settle()
+}
