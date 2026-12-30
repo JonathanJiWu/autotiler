@@ -1,6 +1,6 @@
 ; A plain resizable window in its own process, the way a real app looks to the tiler.
 ; Arguments: title, extra Gui options, Show options, and either "hang" to stop responding once it is open, or a number: so
-; many ms it is busy loading, before it goes back to the place it remembers, like many apps do
+; many ms it is busy loading, before it goes back to the place it remembers three times, as apps do that restore a session
 #Requires AutoHotkey v2.0
 #SingleInstance Off
 #NoTrayIcon
@@ -17,5 +17,7 @@ if (A_Args.Length > 3 && IsInteger(A_Args[4])) {
     Critical()
     DllCall("Sleep", "UInt", Integer(A_Args[4]))
     Critical("Off")
-    SetTimer(() => WinMove(300, 250, 700, 500, app), -300)
+    for delay in [300, 700, 1100] {
+        SetTimer(WinMove.Bind(300, 250, 700, 500, app), -delay)
+    }
 }

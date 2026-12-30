@@ -208,6 +208,7 @@ SCREENS_SETTLE_MS := 0
 Open(title, options := "", show := "w500 h400 x200 y200 NA") {
     Critical("On")
     hwnd := Win(title, options, show)
+    WinMoveTop(hwnd)    ; New windows come in front. Without focus, Windows does not always put them there
     Fake.desk[hwnd] := Fake.ids[Fake.current + 1]
     Critical("Off")
     return hwnd
