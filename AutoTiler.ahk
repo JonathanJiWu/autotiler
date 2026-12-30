@@ -26,6 +26,8 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 
+VERSION := "1.0.0"
+
 ; =========================
 ; SETTINGS
 ; =========================
@@ -2552,7 +2554,7 @@ class Tray {
         }
         this.full.Uncheck(whenFull = "divide" ? this.NEXT : this.DIVIDE)
         this.full.Check(whenFull = "divide" ? this.DIVIDE : this.NEXT)
-        A_IconTip := paused ? "AutoTiler (paused)" : "AutoTiler"
+        A_IconTip := "AutoTiler " VERSION (paused ? " (paused)" : "")
         icon := DrawIcon(paused)
         TraySetIcon("HICON:*" icon,, true)    ; * makes a copy
         DllCall("DestroyIcon", "Ptr", icon)

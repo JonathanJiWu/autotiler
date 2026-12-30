@@ -23,6 +23,7 @@ Test("a game keeps its screen; new windows divide the other one", GameWhileDivid
 Test("a gap goes between halves as well", GapBetweenHalves)
 Test("switching to dividing moves nothing by itself", SwitchOn)
 Test("switching back sends the extra windows to the next desktop, without you", SwitchOff)
+Test("another desktop that was divided gives its extra windows away when you visit it, and you stay", SwitchOffElsewhere)
 Test("the choice is remembered", Remembered)
 Test("a choice that makes no sense counts as the usual one", Garbled)
 Finish()
@@ -145,6 +146,8 @@ SnapHalf() {
     w := Divided(9)
     MoveByKeyboard(w[7], 0, 0, 1280, 1440, true)
     Expect(All(w[7], w[9]), LOW1 LOW3, "the lower right one goes to the lower left")
+    MoveByKeyboard(w[3], 0, 0, 1280, 1440, true)
+    Expect(All(w[3], w[1]), TOP1 TOP3, "the upper right one to the upper left")
 }
 
 TallApp() {
@@ -217,6 +220,18 @@ SwitchOff() {
     Expect(DeskOf(w[6]) DeskOf(w[7]) DeskOf(w[8]), "new2new2new2", "three go")
     Expect(All(w[6], w[7], w[8]), THIRD1 THIRD2 THIRD3, "and share the next desktop")
     Expect(Fake.current, 0, "you are on desktop number")
+}
+
+SwitchOffElsewhere() {
+    Fake.ids.Push("two")
+    Visit(1)
+    w := Divided(7)
+    Visit(0)
+    SetWhenFull("next desktop"), Settle()
+    Fake.active := w[7], Visit(1)
+    Expect(DeskOf(w[6]) DeskOf(w[7]), "new3new3", "the extra ones")
+    Expect(All(w[1], w[2], w[3], w[4], w[5]), THIRD1 THIRD2 THIRD3 TOP BOTTOM, "the others")
+    Expect(Fake.current, 1, "you are on desktop number")
 }
 
 Remembered() {
