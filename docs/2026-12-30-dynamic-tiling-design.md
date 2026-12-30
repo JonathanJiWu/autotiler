@@ -25,6 +25,7 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 | You drag a window onto another one | They swap |
 | You move a window to the other screen, by mouse or Win+Shift+Arrow | It joins that screen, or swaps if that screen is full |
 | You snap a window with Win+Left or Win+Right | It swaps with the first or last window |
+| You drag a browser tab out into a window of its own | It joins the screen you drop it on |
 | You resize a window by hand | Its neighbors take up the difference until a window joins or leaves |
 | You maximize a window | It covers the screen and keeps its place. Restoring it puts it back |
 | An app cannot shrink to its share | It gets the size it needs and its neighbors share the rest |
@@ -32,11 +33,13 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 | Ctrl+Win+T | Takes the active window out of the grid and keeps it on top, or puts it back |
 | Ctrl+Win+P | Pauses. Resuming tidies up whatever changed meanwhile |
 | A screen sleeps or is unplugged | Its windows are left alone and return to their places when it comes back |
-| The tiler starts or is reloaded | Open windows are adopted where they are, in the order they are in |
+| The tiler starts or is reloaded | Open windows are adopted where they are, in the order they are in. If there are more than five, the extra ones go to the next desktop without you |
+| A game fills one screen while you use the other | New windows go to the screen without the game. Nothing covers the game or takes you to another desktop |
+| An app keeps moving itself or refuses its size | After five corrections it is left as it is, until the layout changes or you press Ctrl+Win+R |
 
-Left alone: games, full-screen programs, always-on-top windows such as picture-in-picture, dialogs, windows that cannot be resized, and anything pinned to all desktops.
+Left alone: games (from Windows' own list of games, a Steam folder, or a known game engine), full-screen programs, always-on-top windows such as picture-in-picture, dialogs, windows that cannot be resized, and anything pinned to all desktops.
 
-App shortcuts go to the app's window on any desktop, or start the app without administrator rights. Win+B starts the Steam copy of Blender.
+App shortcuts go to the app's window on any desktop, or start the app without administrator rights. They are kept in `shortcuts.txt`; see "Adding shortcuts".
 
 A small on-screen message in the theme's colors replaces the tooltip. The tray icon shows whether tiling is paused, and its menu lists the shortcuts.
 
@@ -69,3 +72,30 @@ A small on-screen message in the theme's colors replaces the tooltip. The tray i
 
 - New shortcuts for moving windows from tile to tile. Windows' own Win+Arrow and Win+Shift+Arrow do this with the dynamic layout.
 - Restricting who can edit the script. It runs as administrator, but any program on this PC can change it.
+
+## Adding shortcuts
+
+Added on 2026-12-30 at the user's request for "an easy way to add new shortcuts".
+
+- **Ctrl+Win+A** in any app opens a small window with that app chosen. Press the keys, then Enter. Any other app can be picked by its Start menu name, and "Something else" takes a file, folder or web address. The tray icon opens the same window.
+- **`shortcuts.txt`** next to the script holds them, one per line: `Win+S = C:\...\Spotify.exe | Spotify`. Changes made by hand work within a few seconds of saving. If the file is deleted, the four original shortcuts come back.
+- Keys need Win, or two of Ctrl, Alt and Shift, so that typing is never affected. The tiler's own keys, Win+L and Win+Arrow cannot be used. If Windows uses a combination itself, the window says so and lets you replace it.
+- While it waits for your keys, the window takes the whole keyboard. It gives it back as soon as your keys are up, when you go to another window, and after 15 seconds at the latest.
+
+## Decisions made while building
+
+What was decided along the way, and what it costs if it turns out to be wrong.
+
+| Decision | If it is wrong |
+|---|---|
+| Ctrl+Win+T is a switch: out of the grid, or back in. The old meaning, "first free slot", has no effect without empty slots | One extra press |
+| Full screen means: covers a monitor and has no resize border. A single tile covers the monitor too, so size alone says nothing | An unusual full-screen program that keeps its border is tiled. Games are recognized separately |
+| A game counts as in front while it fills a screen, even if you are using the other one | While a video fills one screen, a sixth window goes to the next desktop without taking you along |
+| Extra windows at start-up, after a pause or after Ctrl+Win+R go to the next desktop without you | You have to go there yourself |
+| A maximized window that comes back to a full desktop stays, without a tile, until you restore it | It moves to the next desktop when you restore it |
+| When you send a window to another desktop, its neighbors wait half a second before they spread out. Otherwise they would move during every desktop switch | A short delay |
+| A split you made by hand belongs to the places, not the windows | Swapping two windows of different width swaps the widths |
+| An app that insists on its place is corrected at most 5 times, one that refuses its size at most 3 times | It stays where it wants until the layout changes |
+| Everything in `C:\games` and in Steam folders counts as a game, except the programs in `NOT_GAMES` | A normal program from there is not tiled until it is added to that list |
+
+Not tested, because it needs a real desktop session: the actual Win+Arrow keys with Windows' snap suggestions, start at sign-in, an Explorer restart, and moving windows between real virtual desktops. The last one uses the same DLL calls as the old version.
