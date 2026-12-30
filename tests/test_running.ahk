@@ -4,6 +4,7 @@
 Fake.DefineProp("Reset", {Call: (this) => (this.actions := [], this.active := 0, this.works := false)})
 Fake.Reset()    ; no desktop service: every window counts as being on this desktop
 NEW_WINDOW_DELAY_MS := 150
+Sys.DefineProp("IsBeingMoved", {Call: RealIsBeingMoved})
 StartTiling()
 
 Test("windows of other programs are tiled soon after they open, and spread out soon after one closes", RealEvents)

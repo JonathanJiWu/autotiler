@@ -28,6 +28,8 @@ Test("an app that moves itself back a little later is left alone too", () => Ins
 Test("an app that goes back to its place every now and then is not corrected forever", InsistsSlowly)
 Test("windows of a screen that is switched off return when it comes back", ScreenAway)
 Test("a game that changes the resolution does not shuffle the windows behind it", GameResolution)
+Test("a drop counts even if the tiler looks just before Windows reports it", LookBeforeReport)
+Test("a drag that has only just begun is not taken for finished", LookAtTheStart)
 Test("a window that closes while you drag it does not stop the tiler", ClosedWhileDragging)
 Test("nothing moves while you are dragging", CalmWhileDragging)
 Finish()
@@ -260,6 +262,25 @@ GameResolution() {
     Expect(At(a) At(b), LEFT RIGHT, "afterwards")
 }
 
+LookBeforeReport() {
+    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
+    Fake.moving := a, OnMoveSize(0xA, a), Tidy()
+    WinMove(1800, 300,,, a), Fake.pointer := {x: 2200, y: 310}
+    Fake.moving := 0, Tidy()       ; you have let go, and the tiler looks
+    OnMoveSize(0xB, a), Settle()   ; only now does the report arrive
+    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+}
+
+LookAtTheStart() {
+    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
+    OnMoveSize(0xA, a), Tidy()     ; reported, but Windows does not call it moving yet
+    Fake.moving := a, WinMove(1800, 300,,, a), Tidy()
+    Expect(At(a), "(1800,300 853x1440)", "left alone while it is dragged")
+    Fake.pointer := {x: 2200, y: 310}, Fake.moving := 0
+    OnMoveSize(0xB, a), Settle()
+    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+}
+
 ClosedWhileDragging() {
     a := Open("A"), b := Open("B"), Settle()
     OnMoveSize(0xA, a), Close(a), Settle()
@@ -267,6 +288,7 @@ ClosedWhileDragging() {
 }
 
 CalmWhileDragging() {
+    Sys.DefineProp("IsBeingMoved", {Call: RealIsBeingMoved})    ; a real move this time
     a := AppWindow("A"), Fake.desk[a] := "one", b := Open("B"), Settle()
     before := At(b)
     PostMessage(0x112, 0xF010, 0,, a), Sleep(100)    ; Alt+Space, Move: a real move, in another program
@@ -276,4 +298,5 @@ CalmWhileDragging() {
     PostMessage(0x1F, 0, 0,, a), Sleep(100)          ; done
     OnMoveSize(0xB, a), Settle()
     Expect(At(b) != before, true, "B makes room afterwards")
+    Sys.DefineProp("IsBeingMoved", {Call: (this, hwnd) => Fake.moving = hwnd})
 }

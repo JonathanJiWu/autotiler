@@ -8,6 +8,8 @@ app := Gui("+Resize " (A_Args.Length > 1 ? A_Args[2] : ""), A_Args[1])
 app.OnEvent("Close", (*) => ExitApp())
 app.Show((A_Args.Length > 2 && A_Args[3] != "") ? A_Args[3] : "w500 h400 x200 y200 NA")
 SetTimer(() => ExitApp(), -55000)    ; Never outlives a test run
+parent := ProcessGetParent()
+SetTimer(() => ProcessExist(parent) ? 0 : ExitApp(), 1000)    ; nor its test
 if (A_Args.Length > 3 && A_Args[4] = "hang") {
     Sleep(300)
     Critical()

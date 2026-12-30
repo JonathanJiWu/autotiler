@@ -1235,7 +1235,8 @@ PutInPlace(hwnd, place, tile) {
 ; WHEN THE USER MOVES A WINDOW
 ; =========================
 
-dragged := 0    ; {hwnd, from}: the window the user is moving or resizing right now, and where it was
+dragged := 0    ; {hwnd, from, since, seen}: the window the user is moving or resizing right now, where it was, since when, and
+                ; whether it has been seen moving
 dropped := 0    ; {hwnd, from, x, y}: the window the user has just let go, where it was, and where the pointer is
 landed := 0     ; The same for a window that is not in the grid yet, like a browser tab that was dragged out
 
@@ -1246,7 +1247,7 @@ OnMoveSize(event, hwnd) {
 
     UsePixels()
     if (event = EVENT_SYSTEM_MOVESIZESTART) {
-        dragged := {hwnd: hwnd, from: VisibleRect(hwnd)}
+        dragged := {hwnd: hwnd, from: VisibleRect(hwnd), since: A_TickCount, seen: false}
     } else if (dragged && dragged.hwnd = hwnd) {
         Sys.Cursor(&x, &y)
         dropped := {hwnd: hwnd, from: dragged.from, x: x, y: y}
@@ -1255,20 +1256,27 @@ OnMoveSize(event, hwnd) {
     }
 }
 
-; Is a move or resize still going on? Asks Windows, because the report that it has ended never comes if the window closes.
+; Is a move or resize still going on? Windows' own reports can come a moment later than the tiler looks, and the last one
+; never comes if the window closes.
 IsDragging() {
-    static GUI_INMOVESIZE := 0x2
+    static MOVESIZEEND := 0xB, BEGINNING := 500
     global dragged
 
-    if (dragged) {
-        info := Buffer(72, 0)
-        NumPut("UInt", info.Size, info)
-        thread := DllCall("GetWindowThreadProcessId", "Ptr", dragged.hwnd, "Ptr", 0, "UInt")
-        if (thread && DllCall("GetGUIThreadInfo", "UInt", thread, "Ptr", info) && NumGet(info, 4, "UInt") & GUI_INMOVESIZE) {
-            return true
-        }
-        dragged := 0
+    if (!dragged) {
+        return false
     }
+    if (Sys.IsBeingMoved(dragged.hwnd)) {
+        dragged.seen := true
+        return true
+    }
+    if (!DllCall("IsWindow", "Ptr", dragged.hwnd)) {
+        dragged := 0
+        return false
+    }
+    if (!dragged.seen && A_TickCount - dragged.since < BEGINNING) {
+        return true
+    }
+    OnMoveSize(MOVESIZEEND, dragged.hwnd)    ; It is over. Without this, the window would be put back where it was
     return false
 }
 
@@ -2119,6 +2127,16 @@ class Sys {
         return false    ; This Windows version cannot tell
     }
 
+    ; Is the user moving or resizing a window at this moment?
+    static IsBeingMoved(hwnd) {
+        static GUI_INMOVESIZE := 0x2
+
+        info := Buffer(72, 0)
+        NumPut("UInt", info.Size, info)
+        thread := DllCall("GetWindowThreadProcessId", "Ptr", hwnd, "Ptr", 0, "UInt")
+        return thread && DllCall("GetGUIThreadInfo", "UInt", thread, "Ptr", info) && (NumGet(info, 4, "UInt") & GUI_INMOVESIZE) != 0
+    }
+
     static IsHung(hwnd) => DllCall("IsHungAppWindow", "Ptr", hwnd)
 
     ; The programs that Windows itself has recognized as games on this PC (lowercase paths)
@@ -2682,12 +2700,13 @@ OnWindowEvent(hook, event, hwnd, object, child, *) {
 ; Without the tiler nobody could take floating windows off the top again. After a reload it still knows them.
 ReleaseFloating(reason, *) {
     if (reason != "Reload" && reason != "Single") {
-        DetectHiddenWindows(true)
+        before := DetectHiddenWindows(true)
         for hwnd in WinGetList() {
             if (IsFloating(hwnd)) {
                 StopFloating(hwnd)
             }
         }
+        DetectHiddenWindows(before)
     }
     return 0
 }

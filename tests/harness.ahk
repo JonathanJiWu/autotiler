@@ -141,6 +141,7 @@ class Fake {
     static pointer := {x: 0, y: 0}
     static snapped := false    ; does Windows say the window is snapped to an edge?
     static hung := 0           ; a window whose app has stopped responding
+    static moving := 0         ; the window that Windows is moving at this moment
     static bound := Map()      ; the app shortcuts that are switched on: keys -> what they do
     static listening := false  ; does the tiler take every key at the moment?
     static holding := false    ; is Ctrl, Alt, Shift or Win down?
@@ -161,6 +162,7 @@ class Fake {
         this.input := false
         this.snapped := false
         this.hung := 0
+        this.moving := 0
         this.listening := false
         this.holding := false
         this.whenStopped := 0
@@ -223,7 +225,13 @@ SCREENS_SETTLE_MS := 0
 Open(title, options := "", show := "w500 h400 x200 y200 NA") {
     Critical("On")
     hwnd := Win(title, options, show)
-    WinMoveTop(hwnd)    ; New windows come in front. Without focus, Windows does not always put them there
+    static last := 0
+    ; New windows come in front. Without focus, Windows does not always do that. Behind a window that is always on top, the
+    ; other one would become like it, so that case is left out
+    if (last && DllCall("IsWindow", "Ptr", last) && !((WinGetExStyle(hwnd) | WinGetExStyle(last)) & 0x8)) {
+        DllCall("SetWindowPos", "Ptr", last, "Ptr", hwnd, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+    }
+    last := hwnd
     Fake.desk[hwnd] := Fake.ids[Fake.current + 1]
     Critical("Off")
     return hwnd
@@ -278,13 +286,15 @@ ROW1 := "(2560,-255 1080x640)", ROW2 := "(2560,385 1080x640)", ROW3 := "(2560,10
 ; ---------------------------------------------------------------- what the user does
 
 RealIsSnapped := Sys.GetOwnPropDesc("IsSnapped").Call
+RealIsBeingMoved := Sys.GetOwnPropDesc("IsBeingMoved").Call
 
 Replace(Sys, {
     Active: (this) => Fake.active,
     Cursor: (this, &x, &y) => (x := Fake.pointer.x, y := Fake.pointer.y),
     RecentInput: (this) => Fake.input,
     IsSnapped: (this, hwnd) => Fake.snapped,
-    IsHung: (this, hwnd) => Fake.hung = hwnd
+    IsHung: (this, hwnd) => Fake.hung = hwnd,
+    IsBeingMoved: (this, hwnd) => Fake.moving = hwnd
 })
 
 ; Drags a window by its title bar and lets go with the pointer at a point
