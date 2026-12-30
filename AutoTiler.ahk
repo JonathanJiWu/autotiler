@@ -312,8 +312,7 @@ IsExpected(hwnd) {
 ;   here            is it in the grid right now? Not while it is minimized, hidden or floating
 ;   target          the tile it was last sent to, or 0
 ;   rest            where it came to rest, or 0 while it is on its way
-;   tries           how often it has been sent to this tile
-;   strikes, strikeAt    how often it has left its tile by itself, and since when that is counted
+;   sent, sentAt    how often it has been sent to this tile, and since when that is counted
 ;   cloakedAt       since when it has been invisible without being hidden, or 0
 ;   restoring       it opened maximized and is being returned to its normal size
 ; }
@@ -570,7 +569,7 @@ Join(hwnd, desk, key, order, groups, opened) {
     if (desk = Desktops.CurrentId() && IsExpected(hwnd) && !Quiet()) {
         Sys.Activate(hwnd)
     }
-    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, strikes: 0, strikeAt: 0, cloakedAt: 0
+    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, sent: 0, sentAt: 0, cloakedAt: 0
         , restoring: IsMaximized(hwnd) && opened}
     AddInOrder(groups[key], hwnd)
     if (waiting.Has(hwnd)) {
@@ -647,10 +646,10 @@ TilesFor(desk, screen, group) {
     return layouts[key].tiles
 }
 
-; Brings a window to its tile. Asks again if it does not get there, and settles for less if it insists on its own size
-; or keeps moving away.
+; Brings a window to its tile. Asks again if it does not get there or leaves by itself, but not forever: an app that
+; insists on its own size or place gets its way.
 PutInPlace(hwnd, place, tile) {
-    static MAX_TRIES := 3, MAX_STRIKES := 5
+    static LIMIT := 5, PERIOD := 10000    ; So many times in so many ms
 
     if ((IsMaximized(hwnd) && !place.restoring) || IsFullscreen(hwnd)) {
         place.target := 0    ; It covers the screen for now, and goes to its tile afterwards
@@ -663,25 +662,19 @@ PutInPlace(hwnd, place, tile) {
     if (!IsSame(place.target, tile)) {
         place.target := tile
         place.rest := 0
-        place.tries := 0
-        place.strikes := 0
-    }
-    if (place.rest && !IsSame(rect, place.rest)) {    ; It has left its tile by itself
-        if (place.strikes <= MAX_STRIKES && A_TickCount - place.strikeAt > 10000) {
-            place.strikes := 0
-            place.strikeAt := A_TickCount
-        }
-        place.strikes += 1
-        if (place.strikes > MAX_STRIKES) {
-            place.rest := rect
-        }
+        place.sent := 0
     }
     if (IsSame(rect, tile) || (place.rest && IsSame(rect, place.rest))) {
         place.rest := rect
-        place.tries := 0
-    } else if (place.tries < MAX_TRIES) {
+        return
+    }
+    if (place.sent < LIMIT && A_TickCount - place.sentAt > PERIOD) {
+        place.sent := 0
+        place.sentAt := A_TickCount
+    }
+    if (place.sent < LIMIT) {
+        place.sent += 1
         place.rest := 0
-        place.tries += 1
         place.restoring := false
         PlaceVisible(hwnd, tile)
         Kick(80)
@@ -743,6 +736,7 @@ FollowTheUser(desk, screens, groups) {
             return false
         }
         places[hwnd].rest := 0    ; Wherever it goes now, it has to be put in its tile
+        places[hwnd].sent := 0
         if (IsResize(done.from, rect)) {
             return ShareOut(hwnd, rect, desk, screens, groups)
         }

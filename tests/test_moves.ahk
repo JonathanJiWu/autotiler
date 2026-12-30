@@ -139,7 +139,7 @@ Insists(pause) {
         Tidy(), Sleep(15)
     }
     SetTimer(MoveBack, 0)
-    Expect(back >= 2 && back <= 7, true, "it had to move itself back " back " times")
+    Expect(back >= 2 && back <= 6, true, "it had to move itself back " back " times")
     Expect(At(b), RIGHT, "its neighbor stays put")
 }
 

@@ -10,9 +10,10 @@ if (!FileExist(SOURCE)) {
 Fake.DefineProp("Reset", {Call: (this) => (this.actions := [], this.active := 0, this.works := false)})
 Fake.Reset()
 NEW_WINDOW_DELAY_MS := 150
-folder := A_Temp "\AutoTilerFrameless" DllCall("GetCurrentProcessId")
+own := "FramelessTest" DllCall("GetCurrentProcessId")    ; Frameless runs once per name
+folder := A_Temp "\" own
 DirCreate(folder)
-code := StrReplace(StrReplace(FileRead(SOURCE, "UTF-8"), "Local\Frameless.Running", "Local\FramelessTest.Running"), "Local\Frameless.Stop", "Local\FramelessTest.Stop")
+code := StrReplace(StrReplace(FileRead(SOURCE, "UTF-8"), "Local\Frameless.Running", "Local\" own ".Running"), "Local\Frameless.Stop", "Local\" own ".Stop")
 FileAppend(code, folder "\FramelessTest.cs", "UTF-8")
 RunWait(Format('"{}\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize /subsystemversion:6.02 "/out:{}\FramelessTest.exe" "{}\FramelessTest.cs"', A_WinDir, folder, folder),, "Hide")
 Run(folder "\FramelessTest.exe",,, &framelessPid)

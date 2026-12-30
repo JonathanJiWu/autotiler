@@ -47,7 +47,7 @@ RetileGathers() {
 
 RetileInsisting() {
     a := Open("A"), b := Open("B"), Settle()
-    places[a].strikes := 9
+    places[a].sent := 9
     WinMove(700, 300, 500, 400, a), Settle()
     Expect(At(a), "(700,300 500x400)", "left alone before")
     Retile(), Settle()
