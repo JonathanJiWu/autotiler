@@ -1,0 +1,43 @@
+# AutoTiler
+
+Dynamic window tiling for Windows 11 in one AutoHotkey script. The windows on a screen always share all of it, and the layout adjusts itself when a window opens, closes, or is minimized, moved or resized.
+
+| Screen | Layout |
+|---|---|
+| Landscape | One window fills it, two take halves, three take thirds |
+| Portrait | One window fills it, two take the top and bottom half |
+| All full | The next window goes to the next virtual desktop |
+
+Games, full-screen programs, dialogs and always-on-top windows are left alone. While a game fills a screen, nothing takes the focus or switches desktops.
+
+## Shortcuts
+
+| Keys | What they do |
+|---|---|
+| Ctrl+Win+A | See, add and remove shortcuts |
+| Ctrl+Win+R | Put every window on this desktop back in the grid, with equal sizes |
+| Ctrl+Win+T | Take the active window out of the grid and keep it on top, or put it back |
+| Ctrl+Win+P | Pause or resume tiling |
+| Win+F1 to Win+F9 | Go to virtual desktop 1 to 9 |
+| Win+Left, Win+Right | Move the window to the first or last tile on its screen |
+| Win+Shift+Left, Win+Shift+Right | Move the window to the other screen |
+
+Dragging a window onto another one swaps them. Shortcuts for apps are kept in `shortcuts.txt`, which is written on the first start. A line looks like `Win+F = firefox.exe | Firefox`, and changes work as soon as the file is saved.
+
+## Setting it up
+
+1. Install [AutoHotkey 2.0](https://www.autohotkey.com/), 64-bit.
+2. Download `VirtualDesktopAccessor.dll` from its [releases](https://github.com/Ciantic/VirtualDesktopAccessor/releases) and put it next to `AutoTiler.ahk`. Without it, tiling still works, but only on the desktop you are on.
+3. Start `AutoTiler.ahk`.
+
+To start it at sign-in, create a task in Task Scheduler that runs `AutoHotkey64.exe` with the path of `AutoTiler.ahk` when you log on. Choose "Run with highest privileges" if windows of programs that run as administrator should be tiled too. The tiler starts apps without those rights either way.
+
+The number of columns and rows, the gap between windows, and the lists of programs and games to leave alone are at the top of the script.
+
+## Tests
+
+`pwsh -File tests\run.ps1` runs them all in about 20 seconds. They work on invisible desktops, so nothing on the screen moves. One of them also checks the tiler beside [Frameless](https://github.com/JonathanJiWu/frameless-windows), if that is on the PC.
+
+## More
+
+[docs/2026-12-30-dynamic-tiling-design.md](docs/2026-12-30-dynamic-tiling-design.md) describes the behavior in detail, the decisions behind it, and what has not been tested.

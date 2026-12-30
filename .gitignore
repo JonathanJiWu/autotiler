@@ -1,4 +1,9 @@
+# Downloaded separately, see README.md
 *.dll
-*.exe
-*.out
+
+# Personal, or written while running
+shortcuts.txt
+backup/
 *.log
+*.out
+*.exe
