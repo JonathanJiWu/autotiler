@@ -43,6 +43,7 @@ Report(line) {
 
 Finish() {
     try FileDelete(SHORTCUT_FILE)
+    try FileDelete(SETTINGS_FILE)
     Report("done")
     ExitApp()
 }
@@ -214,6 +215,7 @@ Replace(Desktops, {
 SetWinDelay(0)
 NEW_WINDOW_DELAY_MS := 20
 SHORTCUT_FILE := A_Temp "\AutoTilerTest_shortcuts_" DllCall("GetCurrentProcessId") ".txt"
+SETTINGS_FILE := A_Temp "\AutoTilerTest_settings_" DllCall("GetCurrentProcessId") ".ini"
 DESKTOP_SETTLE_MS := 0
 SCREENS_SETTLE_MS := 0
 
@@ -257,7 +259,7 @@ Forget() {
     layouts.Clear()
     waiting.Clear()
     visited.Clear()
-    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0, landed := 0
+    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0, landed := 0, whenFull := "next desktop"
 }
 
 ; The tiles on the user's screens
@@ -266,6 +268,12 @@ LEFT := "(0,0 1280x1440)", RIGHT := "(1280,0 1280x1440)"
 THIRD1 := "(0,0 853x1440)", THIRD2 := "(853,0 854x1440)", THIRD3 := "(1707,0 853x1440)"
 TALL := "(2560,-255 1080x1920)"
 TOP := "(2560,-255 1080x960)", BOTTOM := "(2560,705 1080x960)"
+
+; With "divide": columns of the big screen cut in half, and three or four rows on the portrait screen
+TOP1 := "(0,0 853x720)", LOW1 := "(0,720 853x720)"
+TOP2 := "(853,0 854x720)", LOW2 := "(853,720 854x720)"
+TOP3 := "(1707,0 853x720)", LOW3 := "(1707,720 853x720)"
+ROW1 := "(2560,-255 1080x640)", ROW2 := "(2560,385 1080x640)", ROW3 := "(2560,1025 1080x640)"
 
 ; ---------------------------------------------------------------- what the user does
 
