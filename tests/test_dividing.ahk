@@ -23,6 +23,7 @@ Test("a game keeps its screen; new windows divide the other one", GameWhileDivid
 Test("a gap goes between halves as well", GapBetweenHalves)
 Test("switching to dividing moves nothing by itself", SwitchOn)
 Test("switching back sends the extra windows to the next desktop, without you", SwitchOff)
+Test("choosing while paused moves nothing until you resume", SwitchWhilePaused)
 Test("another desktop that was divided gives its extra windows away when you visit it, and you stay", SwitchOffElsewhere)
 Test("the choice is remembered", Remembered)
 Test("a choice that makes no sense counts as the usual one", Garbled)
@@ -220,6 +221,15 @@ SwitchOff() {
     Expect(DeskOf(w[6]) DeskOf(w[7]) DeskOf(w[8]), "new2new2new2", "three go")
     Expect(All(w[6], w[7], w[8]), THIRD1 THIRD2 THIRD3, "and share the next desktop")
     Expect(Fake.current, 0, "you are on desktop number")
+}
+
+SwitchWhilePaused() {
+    w := Divided(7)
+    TogglePause(), before := All(w*)
+    SetWhenFull("next desktop"), Settle()
+    Expect(All(w*) Fake.ids.Length, before "1", "paused")
+    TogglePause(), Settle()
+    Expect(DeskOf(w[6]) DeskOf(w[7]), "new2new2", "resumed")
 }
 
 SwitchOffElsewhere() {

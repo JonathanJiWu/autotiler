@@ -194,7 +194,9 @@ SetWhenFull(choice) {
     }
     Tray.Update()
     Notice.Show(choice = "divide" ? "When full: keep dividing this desktop" : "When full: use the next desktop")
-    Tidy(true, false)
+    if (!paused) {
+        Tidy(true, false)
+    }
 }
 
 LoadSettings() {
