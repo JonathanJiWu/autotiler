@@ -72,3 +72,21 @@ A small on-screen message in the theme's colors replaces the tooltip. The tray i
 
 - New shortcuts for moving windows from tile to tile. Windows' own Win+Arrow and Win+Shift+Arrow do this with the dynamic layout.
 - Restricting who can edit the script. It runs as administrator, but any program on this PC can change it.
+
+## Decisions made while building
+
+What was decided along the way, and what it costs if it turns out to be wrong.
+
+| Decision | If it is wrong |
+|---|---|
+| Ctrl+Win+T is a switch: out of the grid, or back in. The old meaning, "first free slot", has no effect without empty slots | One extra press |
+| Full screen means: covers a monitor and has no resize border. A single tile covers the monitor too, so size alone says nothing | An unusual full-screen program that keeps its border is tiled. Games are recognized separately |
+| A game counts as in front while it fills a screen, even if you are using the other one | While a video fills one screen, a sixth window goes to the next desktop without taking you along |
+| Extra windows at start-up, after a pause or after Ctrl+Win+R go to the next desktop without you | You have to go there yourself |
+| A maximized window that comes back to a full desktop stays, without a tile, until you restore it | It moves to the next desktop when you restore it |
+| When you send a window to another desktop, its neighbors wait half a second before they spread out. Otherwise they would move during every desktop switch | A short delay |
+| A split you made by hand belongs to the places, not the windows | Swapping two windows of different width swaps the widths |
+| An app that insists on its place is corrected at most 5 times, one that refuses its size at most 3 times | It stays where it wants until the layout changes |
+| Everything in `C:\games` and in Steam folders counts as a game, except the programs in `NOT_GAMES` | A normal program from there is not tiled until it is added to that list |
+
+Not tested, because it needs a real desktop session: the actual Win+Arrow keys with Windows' snap suggestions, start at sign-in, an Explorer restart, and moving windows between real virtual desktops. The last one uses the same DLL calls as the old version.
