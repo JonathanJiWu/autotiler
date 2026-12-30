@@ -10,9 +10,10 @@ Test("a tool window is left alone", () => Expect(CanTile(Win("App", "+ToolWindow
 Test("an always-on-top window, such as picture-in-picture, is left alone", () => Expect(CanTile(Win("App", "+AlwaysOnTop")), false))
 Test("a window that never takes focus is left alone", () => Expect(CanTile(Win("App", "+E0x08000000")), false))
 Test("a dialog that belongs to another window is left alone", () => Expect(CanTile(Win("Dialog", "+Owner" Win("App"))), false))
-Test("a window without a title is not ready yet", () => Expect(CanTile(Win("")), false))
+Test("a new window without a title is not ready yet", () => Expect(IsReady(Win(""), "one", true), false))
 Test("an app window of any class can be tiled", () => Expect(CanTile(RawWindow("SomeApp", "App")), true))
 Test("parts of the Windows shell are left alone", () => Expect(CanTile(RawWindow("Shell_SecondaryTrayWnd", "Bar")), false))
+Test("the stand-in that Windows shows for an app that does not respond is left alone", () => Expect(CanTile(RawWindow("Ghost", "App (Not Responding)")), false))
 Test("a script's own hidden main window is left alone", () => Expect(CanTile(A_ScriptHwnd), false))
 Test("a window that has just closed is no problem", ClosedWindow)
 Test("programs on the ignore list are left alone", IgnoredProgram)
@@ -31,6 +32,7 @@ Test("File Explorer is not enlarged, as Frameless expects", ExplorerPlacement)
 Test("the smallest size is known before a window refuses to shrink", SmallestSizeOfOtherProcess)
 
 Test("a game in a Steam folder", () => Expect(LooksLikeGame("D:\x\steamapps\common\Foo\Foo.exe", "Foo"), true))
+Test("a game in the games folder, before Windows knows it", () => Expect(LooksLikeGame("C:\games\Dead Space Remake\Dead Space.exe", "Foo"), true))
 Test("a game that Windows has recognized", () => Expect(LooksLikeGame("D:\Games\Wukong\b1.exe", "Foo"), true))
 Test("a game engine's window", () => Expect(LooksLikeGame("D:\y\new.exe", "UnrealWindow"), true))
 Test("Blender from Steam is not a game", () => Expect(LooksLikeGame("C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe", "GHOST_WindowClass"), false))
@@ -147,30 +149,30 @@ Describe(screens) {
 
 TheTwoScreens() {
     global monitors := [PORTRAIT_MONITOR, BIG_MONITOR]    ; the order Windows lists them in does not matter
-    Expect(Describe(GetScreens()), "L1:columns3(0,0 2560x1440) P1:rows2(2560,-255 1080x1920)")
+    Expect(Describe(GetScreens(true)), "L1:columns3(0,0 2560x1440) P1:rows2(2560,-255 1080x1920)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 WidestFirst() {
     global monitors := [{full: {l: -1920, t: 0, r: 0, b: 1080}, work: {l: -1920, t: 0, r: 0, b: 1080}}, BIG_MONITOR]
-    Expect(Describe(GetScreens()), "L1:columns3(0,0 2560x1440) L2:columns3(-1920,0 1920x1080)")
+    Expect(Describe(GetScreens(true)), "L1:columns3(0,0 2560x1440) L2:columns3(-1920,0 1920x1080)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 OnlyPortrait() {
     global monitors := [PORTRAIT_MONITOR]
-    Expect(Describe(GetScreens()), "P1:rows2(2560,-255 1080x1920)")
+    Expect(Describe(GetScreens(true)), "P1:rows2(2560,-255 1080x1920)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 TaskbarSpace() {
     global monitors := [{full: BIG_MONITOR.full, work: {l: 0, t: 0, r: 2560, b: 1392}}]
-    Expect(Describe(GetScreens()), "L1:columns3(0,0 2560x1392)")
+    Expect(Describe(GetScreens(true)), "L1:columns3(0,0 2560x1392)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 NearestScreen() {
-    list := GetScreens()
+    list := GetScreens(true)
     Expect(ScreenAt(list, 100, 100).key, "L1", "on the big screen")
     Expect(ScreenAt(list, 2600, 1600).key, "P1", "on the portrait screen")
     Expect(ScreenAt(list, -500, 700).key, "L1", "left of everything")

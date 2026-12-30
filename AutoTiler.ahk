@@ -36,6 +36,7 @@ NEW_WINDOW_DELAY_MS := 150   ; Let a new window finish drawing its frame before 
 DESKTOP_SETTLE_MS := 300     ; After a switch to another desktop, wait until its windows have appeared
 SCREENS_SETTLE_MS := 800     ; After a screen has come, gone or changed size, wait until Windows is done with it
 CHECK_EVERY_MS := 250        ; How often to look, even if Windows has not reported anything
+INSIST_MS := 10000           ; An app that leaves its tile again within this time counts as insisting on its place
 
 ; Programs that are never tiled (lowercase)
 IGNORED_PROCESSES := [
@@ -50,7 +51,8 @@ IGNORED_PROCESSES := [
     "steamwebhelper.exe"
 ]
 
-; Window classes that are never tiled: parts of the Windows shell, dialogs, and a script's own debug window
+; Window classes that are never tiled: parts of the Windows shell, dialogs, the stand-in for an app that does not respond,
+; and a script's own debug window
 IGNORED_CLASSES := [
     "Shell_TrayWnd",
     "Shell_SecondaryTrayWnd",
@@ -60,11 +62,13 @@ IGNORED_CLASSES := [
     "Xaml_WindowedPopupClass",
     "ApplicationManager_DesktopShellWindow",
     "#32770",
+    "Ghost",
     "AutoHotkey"
 ]
 
-; Games are never tiled. They are recognized by Windows' own list of games, by their engine's window class, or by
-; living in a Steam folder. Programs from Steam that are not games go in NOT_GAMES (lowercase).
+; Games are never tiled. They are recognized by Windows' own list of games, by their folder, or by the window class of their
+; engine. Programs in those folders that are not games go in NOT_GAMES. (Folders and programs in lowercase)
+GAME_FOLDERS := ["\steamapps\common\", "c:\games\"]
 GAME_CLASSES := ["UnrealWindow", "UnityWndClass", "SDL_app", "Valve001"]
 NOT_GAMES := ["blender.exe"]
 
@@ -102,7 +106,7 @@ expected := 0    ; {exe, until}: an app that was started with a shortcut, and wh
 ; next desktop, but you stay here.
 Retile(*) {
     UsePixels()
-    screens := GetScreens()
+    screens := GetScreens(true)
     desk := Desktops.CurrentId()
     for screen in screens {
         if (shares.Has(desk "|" screen.key)) {
@@ -156,7 +160,7 @@ IsFloating(hwnd) => DllCall("GetPropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "
 StartFloating(hwnd) {
     static SHARE := 0.6    ; Of the screen, at most
 
-    screen := ScreenOf(hwnd, GetScreens())
+    screen := ScreenOf(hwnd, GetScreens(true))
     rect := VisibleRect(hwnd)
     if (!rect) {
         return
@@ -276,23 +280,28 @@ OpenApp(app, *) {
     }
 }
 
-; The front window of a program, preferably on this desktop
+; The front window of a program, preferably on this desktop. A window that is always on top, like a picture-in-picture
+; video, is the last choice.
 FindAppWindow(exe) {
+    static WS_EX_TOPMOST := 0x8
+
     before := DetectHiddenWindows(true)    ; Windows on other desktops count as hidden
-    elsewhere := 0
+    best := 0
+    bestScore := 0
     for hwnd in WinGetList("ahk_exe " exe) {
-        if (IsAppWindow(hwnd)) {
-            if (!IsCloaked(hwnd)) {
-                DetectHiddenWindows(before)
-                return hwnd
-            }
-            if (!elsewhere && Desktops.Of(hwnd) >= 0) {
-                elsewhere := hwnd
-            }
+        if (!IsAppWindow(hwnd)) {
+            continue
+        }
+        here := !IsCloaked(hwnd)
+        onTop := (WinGetExStyle(hwnd) & WS_EX_TOPMOST) && !IsFloating(hwnd)
+        score := 1 + here + (onTop ? 0 : 2)
+        if (score > bestScore && (here || Desktops.Of(hwnd) >= 0)) {
+            best := hwnd
+            bestScore := score
         }
     }
     DetectHiddenWindows(before)
-    return elsewhere
+    return best
 }
 
 ; Is this the first window of the app that was started with a shortcut? You asked for it, so it may take the focus.
@@ -321,9 +330,11 @@ IsExpected(hwnd) {
 ;   here            is it in the grid right now? Not while it is minimized, hidden or floating
 ;   target          the tile it was last sent to, or 0
 ;   rest            where it came to rest, or 0 while it is on its way
-;   sent, sentAt    how often it has been sent to this tile, and since when that is counted
+;   sent, sentAt    how often it has been sent to this tile, and when it was sent last
+;   sentFrom        where it was then
 ;   cloakedAt       since when it has been invisible without being hidden, or 0
 ;   restoring       it opened maximized and is being returned to its normal size
+;   coveredOn       the screen (key) it was last seen covering, or ""
 ; }
 places := Map()
 shares := Map()     ; "desktop|screen" -> sizes, after a window has been resized by hand
@@ -347,7 +358,7 @@ Tidy(force := false, follow := true) {
         if (IsDragging()) {
             return    ; Its end calls again
         }
-        screens := GetScreens()
+        screens := GetScreens(true)    ; Always the latest: with old ones, windows would be sent to a screen that is gone
         if (!screens.Length) {
             return    ; All of them are off or changing just now
         }
@@ -360,6 +371,7 @@ Tidy(force := false, follow := true) {
             screensSince := A_TickCount
             for hwnd, place in places {
                 place.rest := 0    ; Windows moves windows around now. That does not count as the user's doing
+                place.coveredOn := ""
             }
         }
         desk := Desktops.CurrentId()
@@ -429,7 +441,8 @@ WindowsHere(desk, atOnce := false) {
         }
     }
     for hwnd, place in places {
-        if (IsInGrid(hwnd, desk) && !visible.Has(hwnd) && IsBrieflyCloaked(hwnd, place)) {
+        ; Windows also hides the window of an app that does not respond, and shows a stand-in
+        if (IsInGrid(hwnd, desk) && !visible.Has(hwnd) && (IsBrieflyCloaked(hwnd, place) || Sys.IsHung(hwnd))) {
             list.Push(hwnd)
         }
     }
@@ -439,7 +452,7 @@ WindowsHere(desk, atOnce := false) {
 ; Is a window that is not in the grid ready to join it? A new one first gets a moment to finish drawing its frame; one
 ; that comes back does not need that.
 IsReady(hwnd, desk, atOnce) {
-    if (!CanTile(hwnd) || IsFullscreen(hwnd)) {
+    if (!CanTile(hwnd) || IsFullscreen(hwnd) || !HasTitle(hwnd)) {    ; Without a title it is not finished
         return false
     }
     now := A_TickCount
@@ -610,8 +623,8 @@ Join(hwnd, desk, key, order, groups, opened) {
     if (desk = Desktops.CurrentId() && IsExpected(hwnd) && !Quiet()) {
         Sys.Activate(hwnd)
     }
-    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, sent: 0, sentAt: 0, cloakedAt: 0
-        , restoring: IsMaximized(hwnd) && opened}
+    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, sent: 0, sentAt: 0, sentFrom: 0
+        , cloakedAt: 0, restoring: IsMaximized(hwnd) && opened, coveredOn: ""}
     AddInOrder(groups[key], hwnd)
     if (waiting.Has(hwnd)) {
         waiting.Delete(hwnd)
@@ -687,15 +700,17 @@ TilesFor(desk, screen, group) {
     return layouts[key].tiles
 }
 
-; Brings a window to its tile. Asks again if it does not get there or leaves by itself, but not forever: an app that
-; insists on its own size or place gets its way.
+; Brings a window to its tile and keeps it there. An app that insists on its own size or place gets its way after a few
+; tries, until the layout changes.
 PutInPlace(hwnd, place, tile) {
-    static LIMIT := 5, PERIOD := 10000    ; So many times in so many ms
+    static LIMIT := 5, REFUSED := 3
 
-    if ((IsMaximized(hwnd) && !place.restoring) || IsFullscreen(hwnd)) {
+    if (IsFullscreen(hwnd) || (IsMaximized(hwnd) && !place.restoring)) {
         place.target := 0    ; It covers the screen for now, and goes to its tile afterwards
+        place.coveredOn := ScreenOf(hwnd, GetScreens()).key
         return
     }
+    place.coveredOn := ""
     rect := VisibleRect(hwnd)
     if (!rect) {
         return
@@ -709,14 +724,33 @@ PutInPlace(hwnd, place, tile) {
         place.rest := rect
         return
     }
-    if (place.sent < LIMIT && A_TickCount - place.sentAt > PERIOD) {
+
+    now := A_TickCount
+    if (!place.rest && place.sent && IsSame(rect, place.sentFrom, 0)) {    ; It is still where it was when it was sent
+        if (now - place.sentAt < 1000) {
+            return
+        }
+        if (!Responds(hwnd)) {
+            place.sentAt := now    ; Its app is busy and will get to it, so that does not count
+            return
+        }
+        if (place.sent >= REFUSED) {
+            place.rest := rect
+            return
+        }
+    }
+    if (place.sent < LIMIT && now - place.sentAt > INSIST_MS) {
         place.sent := 0
-        place.sentAt := A_TickCount
     }
     if (place.sent < LIMIT) {
         place.sent += 1
+        place.sentAt := now
+        place.sentFrom := rect
         place.rest := 0
         place.restoring := false
+        if (Sys.IsSnapped(hwnd)) {
+            Unmaximize(hwnd)    ; Otherwise Windows goes on treating it as snapped, and the next Win+Arrow only undoes that
+        }
         PlaceVisible(hwnd, tile)
         Kick(80)
     } else {
@@ -778,12 +812,16 @@ FollowTheUser(desk, screens, groups) {
             return false
         }
         rect := VisibleRect(hwnd)
-        if (!rect || IsMaximized(hwnd) || IsSame(rect, done.from)) {
+        if (!rect || IsSame(rect, done.from)) {
             return false
         }
+        if (IsMaximized(hwnd)) {
+            return TakePlaceAlong(hwnd, desk, screens, groups)
+        }
         if (Sys.IsSnapped(hwnd)) {    ; Windows has put it somewhere else than where the pointer is
-            done.x := rect.x + rect.w // 2
-            done.y := rect.y + rect.h // 2
+            SnapPoint(rect, screens, &x, &y)
+            done.x := x
+            done.y := y
         }
         places[hwnd].rest := 0    ; Wherever it goes now, it has to be put in its tile
         places[hwnd].sent := 0
@@ -795,18 +833,46 @@ FollowTheUser(desk, screens, groups) {
 
     ; Win+Arrow and Win+Shift+Arrow move the active window without reporting it. Other moves are the app's own doing.
     hwnd := Sys.Active()
-    if (!hwnd || !IsInGroups(hwnd, desk, groups) || !places[hwnd].rest || IsMaximized(hwnd) || IsFullscreen(hwnd)) {
+    if (!hwnd || !IsInGroups(hwnd, desk, groups) || IsFullscreen(hwnd) || !Sys.RecentInput()) {
         return false
+    }
+    place := places[hwnd]
+    if (IsMaximized(hwnd)) {
+        return place.coveredOn && place.coveredOn != ScreenOf(hwnd, screens).key && TakePlaceAlong(hwnd, desk, screens, groups)
     }
     rect := VisibleRect(hwnd)
-    if (!rect || IsSame(rect, places[hwnd].rest) || !Sys.RecentInput()) {
+    if (!rect || !place.rest || IsSame(rect, place.rest)) {
         return false
     }
-    if (ScreenOf(hwnd, screens).key = places[hwnd].screen && !Sys.IsSnapped(hwnd)) {
+    x := rect.x + rect.w // 2
+    y := rect.y + rect.h // 2
+    if (Sys.IsSnapped(hwnd)) {
+        SnapPoint(rect, screens, &x, &y)
+    } else if (ScreenAt(screens, x, y).key = place.screen) {
         return false
     }
-    places[hwnd].rest := 0
-    places[hwnd].sent := 0
+    place.rest := 0
+    place.sent := 0
+    return MoveInGrid(hwnd, x, y, desk, screens, groups)
+}
+
+; Which tile a snapped window is meant for: the one in its middle. On a portrait screen, Win+Left and Win+Right give a
+; window the left or right half at full height. That means the top and the bottom tile there.
+SnapPoint(rect, screens, &x, &y) {
+    x := rect.x + rect.w // 2
+    y := rect.y + rect.h // 2
+    screen := ScreenAt(screens, x, y)
+    if (!screen.across && rect.h > screen.h * 0.75) {
+        y := x < screen.x + screen.w // 2 ? screen.y : screen.y + screen.h - 1
+    }
+}
+
+; A maximized window that is taken to another screen takes its place along, so that the others can use the space it leaves
+TakePlaceAlong(hwnd, desk, screens, groups) {
+    rect := VisibleRect(hwnd)
+    if (!rect || ScreenOf(hwnd, screens).key = places[hwnd].screen) {
+        return false
+    }
     return MoveInGrid(hwnd, rect.x + rect.w // 2, rect.y + rect.h // 2, desk, screens, groups)
 }
 
@@ -968,7 +1034,7 @@ WindowsByDesktop() {
     byDesktop := Map()
     before := DetectHiddenWindows(true)    ; Windows on other desktops count as hidden
     for hwnd in WinGetList() {
-        if (DllCall("IsWindowVisible", "Ptr", hwnd) && !IsMinimized(hwnd) && CanTile(hwnd)) {
+        if (DllCall("IsWindowVisible", "Ptr", hwnd) && !IsMinimized(hwnd) && CanTile(hwnd) && HasTitle(hwnd)) {
             index := Desktops.Of(hwnd)
             if (!byDesktop.Has(index)) {
                 byDesktop[index] := []
@@ -1111,10 +1177,10 @@ TileRects(screen, weights, mins, gap := 0) {
 
 ; The screens that windows can be tiled on. The widest landscape screen comes first, portrait screens last. The key
 ; stays the same when Windows renumbers its displays.
-GetScreens() {
+GetScreens(fresh := false) {
     landscape := []
     portrait := []
-    for monitor in Sys.Monitors() {
+    for monitor in Sys.Monitors(fresh) {
         area := monitor.work
         screen := {x: area.l, y: area.t, w: area.r - area.l, h: area.b - area.t, full: monitor.full}
         screen.across := screen.w >= screen.h
@@ -1184,13 +1250,19 @@ CanTile(hwnd) {
     try {
         return (WinGetStyle(hwnd) & WS_THICKFRAME)
             && !(WinGetExStyle(hwnd) & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))
-            && WinGetTitle(hwnd) != ""
             && !DllCall("GetWindow", "Ptr", hwnd, "UInt", GW_OWNER, "Ptr")
             && !IsFloating(hwnd)
             && !IsIgnored(hwnd)
     } catch {
         return false    ; It has just closed
     }
+}
+
+HasTitle(hwnd) {
+    try {
+        return WinGetTitle(hwnd) != ""
+    }
+    return false
 }
 
 verdicts := Map()    ; "process id|window class" -> {ignored, game, at}
@@ -1227,7 +1299,12 @@ LooksLikeGame(path, class) {
     if (HasItem(NOT_GAMES, name)) {
         return false
     }
-    return InStr(path, "\steamapps\common\") > 0 || HasItem(GAME_CLASSES, class) || Sys.KnownGames().Has(path)
+    for folder in GAME_FOLDERS {
+        if (InStr(path, folder)) {
+            return true
+        }
+    }
+    return HasItem(GAME_CLASSES, class) || Sys.KnownGames().Has(path)
 }
 
 ; Is this window in full screen, like a game or a video? Covering the monitor is not enough: when the taskbar hides itself, a
@@ -1269,7 +1346,7 @@ IsCloaked(hwnd) {
     return cloaked != 0
 }
 
-; Returns a maximized window to its normal size without giving it the focus
+; Returns a maximized or snapped window to its normal size without giving it the focus
 Unmaximize(hwnd) {
     static SW_SHOWNOACTIVATE := 4
 
@@ -1337,6 +1414,14 @@ PlaceVisible(hwnd, tile) {
         , "UInt", SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
 }
 
+; Does the window's app answer at the moment?
+Responds(hwnd) {
+    static WM_NULL := 0, SMTO_ABORTIFHUNG := 0x2
+
+    return DllCall("SendMessageTimeoutW", "Ptr", hwnd, "UInt", WM_NULL, "Ptr", 0, "Ptr", 0
+        , "UInt", SMTO_ABORTIFHUNG, "UInt", 50, "Ptr*", 0) != 0
+}
+
 ; The smallest visible size that a window accepts, according to the window itself
 SmallestSize(hwnd) {
     static WM_GETMINMAXINFO := 0x24, SMTO_ABORTIFHUNG := 0x2
@@ -1379,10 +1464,11 @@ HasItem(list, item) {
 
 ; Everything the tiler reads from or does to the session as a whole. Kept in one place so the tests can replace it.
 class Sys {
-    ; Each monitor's full area, and the part that is not taken up by a taskbar. Looked up once a second at most.
-    static Monitors() {
+    ; Each monitor's full area, and the part that is not taken up by a taskbar. Unless a fresh list is asked for, one that
+    ; is up to a second old will do.
+    static Monitors(fresh := false) {
         static list := [], readAt := 0
-        if (list.Length && A_TickCount - readAt < 1000) {
+        if (!fresh && list.Length && A_TickCount - readAt < 1000) {
             return list
         }
         list := []
@@ -1436,6 +1522,8 @@ class Sys {
         return false    ; This Windows version cannot tell
     }
 
+    static IsHung(hwnd) => DllCall("IsHungAppWindow", "Ptr", hwnd)
+
     ; The programs that Windows itself has recognized as games on this PC (lowercase paths)
     static KnownGames() {
         static games := Map(), readAt := 0
@@ -1454,16 +1542,28 @@ class Sys {
 ; WHAT YOU SEE
 ; =========================
 
-; A short message at the bottom of the screen the pointer is on, in the colors of the theme
+; A short message at the bottom of the screen that the pointer is on, in the colors of the theme
 class Notice {
     static window := 0
 
-    ; Never over a full-screen program
+    ; Never over a full-screen program, and not at all while you are using one
     static Show(text) {
+        if (Quiet()) {
+            return
+        }
         screens := GetScreens()
+        covered := CoveredScreens(screens, Desktops.CurrentId())
         Sys.Cursor(&x, &y)
         screen := ScreenAt(screens, x, y)
-        if (screen && !Quiet() && !CoveredScreens(screens, Desktops.CurrentId()).Has(screen.key)) {
+        if (screen && covered.Has(screen.key)) {
+            screen := 0
+            for other in screens {
+                if (!covered.Has(other.key)) {
+                    screen := other
+                }
+            }
+        }
+        if (screen) {
             this.Draw(text, screen)
         }
     }

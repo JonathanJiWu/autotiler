@@ -60,6 +60,7 @@ GameWithoutFocus() {
     f := Open("F"), Fake.active := f, Settle()
     Expect(Fake.current, 0, "you are not taken away from the game, desktop number")
     Expect(DeskOf(f), "new2", "F's desktop")
+    Expect(Actions() " (" Fake.saidOn ")", "say F is on desktop 2 (P1)", "you are told, on the screen without the game")
 }
 
 GridInFrontOfGame() {
@@ -98,7 +99,7 @@ NextDesktopFull() {
     Visit(1)
     Five()
     Visit(0)
-    f := Open("F"), g := Open("G"), Settle()
+    f := Open("F"), Settle(), g := Open("G"), Settle()
     Expect(DeskOf(f) " " DeskOf(g), "new3 new3", "desktops")
     Expect(At(f) At(g), LEFT RIGHT)
     Expect(Fake.ids.Length, 3, "number of desktops")

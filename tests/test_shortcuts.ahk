@@ -5,6 +5,7 @@ THIS_PROGRAM := "AutoHotkey64.exe"    ; the program that the test windows belong
 
 Test("an app shortcut goes to the app's window on another desktop", AppElsewhere)
 Test("an app shortcut prefers a window on this desktop", AppHere)
+Test("an app shortcut prefers the app's real window to its picture-in-picture video", AppNotVideo)
 Test("an app shortcut starts an app that is not open, once, and its window gets the focus", AppNotRunning)
 Test("the app you started takes you along when there is no room here", AppNoRoom)
 Test("a missing program is reported instead of started", AppMissing)
@@ -31,6 +32,19 @@ AppHere() {
     b := Open("B"), Settle()
     OpenApp({exe: THIS_PROGRAM, run: "app.exe", name: "App"})
     Expect(Actions(), "activate B")
+}
+
+AppNotVideo() {
+    Fake.ids.Push("two")
+    Visit(1)
+    a := Open("A"), Settle()
+    Visit(0)
+    video := Open("Video", "+AlwaysOnTop"), Settle()
+    OpenApp({exe: THIS_PROGRAM, run: "app.exe", name: "App"})
+    Expect(Actions(), "go to desktop 2; say Desktop 2; activate A")
+    Close(a), Visit(0), Fake.actions := []
+    OpenApp({exe: THIS_PROGRAM, run: "app.exe", name: "App"})
+    Expect(Actions(), "activate Video", "when there is nothing else")
 }
 
 AppNotRunning() {

@@ -12,7 +12,10 @@ Test("a window dropped on a snap layout goes where Windows has put it", DropOnSn
 Test("a tab torn off onto the portrait screen stays there", TearOffTab)
 Test("Win+Right swaps with the last window", SnapRight)
 Test("snapping again and again does not use up the tiler's patience", SnapOften)
+Test("Win+Left on the portrait screen goes to the top, Win+Right to the bottom", SnapOnPortrait)
 Test("Win+Shift+Right moves the window to the other screen", OtherScreenByKeyboard)
+Test("a maximized window taken to the other screen takes its place along", MaximizedToOtherScreen)
+Test("a maximized window that Windows moves when a screen goes away keeps its place", MaximizedScreenAway)
 Test("a window that jumps to the other screen by itself is put back", NotTheUser)
 Test("a background window that moves while you type is put back", NotTheActiveWindow)
 Test("dragging the edge between two windows resizes both", ResizeRightEdge)
@@ -22,6 +25,7 @@ Test("a window that is off by one pixel is put right", OnePixel)
 Test("nobody is squeezed away by a resize", ResizeTooFar)
 Test("an app that moves itself back at once is left alone after a few tries", () => Insists(30))
 Test("an app that moves itself back a little later is left alone too", () => Insists(110))
+Test("an app that goes back to its place every now and then is not corrected forever", InsistsSlowly)
 Test("windows of a screen that is switched off return when it comes back", ScreenAway)
 Test("a game that changes the resolution does not shuffle the windows behind it", GameResolution)
 Test("a window that closes while you drag it does not stop the tiler", ClosedWhileDragging)
@@ -108,9 +112,46 @@ SnapOften() {
     Expect(At(a), FULL)
 }
 
+SnapOnPortrait() {
+    a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), e := Open("E"), Settle()
+    MoveByKeyboard(e, 2560, -255, 540, 1920, true)
+    Expect(At(e) At(d), TOP BOTTOM, "Win+Left on the bottom window")
+    MoveByKeyboard(e, 2560, -255, 540, 1920, true)
+    Expect(At(e) At(d), TOP BOTTOM, "Win+Left on the top window")
+    MoveByKeyboard(e, 3100, -255, 540, 1920, true)
+    Expect(At(d) At(e), TOP BOTTOM, "Win+Right on the top window")
+}
+
 OtherScreenByKeyboard() {
     a := Open("A"), b := Open("B"), Settle()
     MoveByKeyboard(a, 2700, 100, 600, 500)
+    Expect(At(a) At(b), TALL FULL)
+}
+
+; Maximizes a window on the portrait screen in one go, as Windows does it
+MaximizeOnPortrait(hwnd) {
+    Critical("On")
+    WinRestore(hwnd), WinMove(2700, 100, 600, 500, hwnd), WinMaximize(hwnd)
+    Critical("Off")
+}
+
+MaximizedToOtherScreen() {
+    a := Open("A"), b := Open("B"), Settle()
+    WinMaximize(a), Settle()
+    Fake.active := a, Fake.input := true, MaximizeOnPortrait(a), Settle()
+    Expect(IsMaximized(a) At(b), "1" FULL, "A is still maximized, B spreads out")
+    WinRestore(a), Settle()
+    Expect(At(a), TALL, "A once it is restored")
+}
+
+MaximizedScreenAway() {
+    global monitors
+    a := Open("A"), b := Open("B"), Settle()
+    Drag(a, 3000, 500), WinMaximize(a), Settle()
+    monitors := [BIG_MONITOR]
+    Critical("On"), WinRestore(a), WinMove(300, 300, 700, 600, a), WinMaximize(a), Critical("Off")
+    Fake.active := a, Fake.input := true, Settle()
+    monitors := [BIG_MONITOR, PORTRAIT_MONITOR], Settle(), WinRestore(a), Settle()
     Expect(At(a) At(b), TALL FULL)
 }
 
@@ -175,6 +216,25 @@ Insists(pause) {
     SetTimer(MoveBack, 0)
     Expect(back >= 2 && back <= 6, true, "it had to move itself back " back " times")
     Expect(At(b), RIGHT, "its neighbor stays put")
+}
+
+InsistsSlowly() {
+    global INSIST_MS := 600
+    a := Open("A"), b := Open("B"), Settle()
+    back := 0
+    SetTimer(MoveBack, 200)
+    Loop 200 {
+        Tidy(), Sleep(15)
+    }
+    SetTimer(MoveBack, 0)
+    INSIST_MS := 10000
+    Expect(back <= 6, true, "it had to move itself back " back " times in 3 seconds")
+    MoveBack() {
+        if (!IsSame(VisibleRect(a), {x: 700, y: 300, w: 500, h: 400})) {
+            back += 1
+            WinMove(700, 300, 500, 400, a)
+        }
+    }
 }
 
 ScreenAway() {

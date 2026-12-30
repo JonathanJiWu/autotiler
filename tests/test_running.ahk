@@ -82,13 +82,13 @@ ErrorIsLogged() {
     log := A_ScriptDir "\AutoTiler-errors.log"
     try FileDelete(log)
     OnError(TimerError, 0), OnError(LogError)
-    Fail() => MonitorGet(99)
+    Fail() => WinGetClass(0x7FFFFFF0)
     SetTimer(() => Fail(), -10), SetTimer(() => Fail(), -40)
     Sleep(200)
     OnError(LogError, 0), OnError(TimerError)
     text := FileExist(log) ? FileRead(log) : ""
     StrReplace(text, "`n",,, &lines)
-    Expect(InStr(text, "MonitorGet") > 0, true, "it is in the log")
+    Expect(InStr(text, "WinGetClass") > 0, true, "it is in the log")
     Expect(lines, 1, "lines, although it happened twice")
     a := AppWindow("A")
     Expect(Within(() => At(a) = FULL) < 1000, true, "tiling goes on")
@@ -122,11 +122,7 @@ MessageInGame() {
     Expect(Actions(), "")
     Fake.active := 0
     Notice.Show("Hello")
-    Expect(Actions(), "", "after you clicked on something else")
-    Fake.pointer := {x: 3000, y: 500}
-    Notice.Show("Hello")
-    Expect(Actions(), "say Hello", "with the pointer on the other screen")
-    Fake.pointer := {x: 0, y: 0}
+    Expect(Actions() " (" Fake.saidOn ")", "say Hello (P1)", "after you clicked on something else, on the other screen")
 }
 
 Icons() {

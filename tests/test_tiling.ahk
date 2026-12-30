@@ -8,6 +8,8 @@ Test("a window that goes to the tray and returns gets its place back", TrayAndBa
 Test("everything minimized and restored in another order ends up as it was", AllMinimizedAndBack)
 Test("a returning window whose place is taken goes where there is room", OldPlaceTaken)
 Test("a slow app gets its tile once it has a title", SlowTitle)
+Test("a window that loses its title for a moment keeps its tile", LosesTitle)
+Test("a window that Windows hides because its app hangs keeps its place", HangsAndHidden)
 Test("an app that opens maximized gets a normal tile", OpensMaximized)
 Test("a window you maximize stays maximized and keeps its place", MaximizeLater)
 Test("closing a neighbor of a maximized window: restoring it fills the space", MaximizedNeighborCloses)
@@ -84,6 +86,20 @@ SlowTitle() {
     Expect(At(a), FULL, "A, while B is not ready")
     WinSetTitle("B", b), Settle()
     Expect(At(a) At(b), LEFT RIGHT, "once B is ready")
+}
+
+LosesTitle() {
+    a := Open("A"), b := Open("B"), Settle()
+    WinSetTitle("", a), Settle()
+    Expect(At(a) At(b), LEFT RIGHT)
+}
+
+HangsAndHidden() {
+    a := Open("A"), b := Open("B"), Settle()
+    Fake.hung := a, WinHide(a), Settle()
+    Expect(At(b), RIGHT, "while A hangs")
+    Fake.hung := 0, Settle()
+    Expect(At(b), FULL, "A really is hidden")
 }
 
 OpensMaximized() {

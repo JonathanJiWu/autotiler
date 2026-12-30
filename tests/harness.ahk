@@ -109,7 +109,15 @@ Show(r) => r ? Format("({},{} {}x{})", r.x, r.y, r.w, r.h) : "none"
 BIG_MONITOR := {full: {l: 0, t: 0, r: 2560, b: 1440}, work: {l: 0, t: 0, r: 2560, b: 1440}}
 PORTRAIT_MONITOR := {full: {l: 2560, t: -255, r: 3640, b: 1665}, work: {l: 2560, t: -255, r: 3640, b: 1665}}
 monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
-Sys.DefineProp("Monitors", {Call: (this) => monitors})
+
+; Stand-ins for AutoHotkey's own functions, so that the tiler's way of reading the monitors is tested too
+MonitorGetCount() => monitors.Length
+MonitorGet(n, &l, &t, &r, &b) {
+    area := monitors[n].full, l := area.l, t := area.t, r := area.r, b := area.b
+}
+MonitorGetWorkArea(n, &l, &t, &r, &b) {
+    area := monitors[n].work, l := area.l, t := area.t, r := area.r, b := area.b
+}
 
 knownGames := Map("d:\games\wukong\b1.exe", true)
 Sys.DefineProp("KnownGames", {Call: (this) => knownGames})
@@ -130,6 +138,8 @@ class Fake {
     static input := false      ; has the user just pressed or moved something?
     static pointer := {x: 0, y: 0}
     static snapped := false    ; does Windows say the window is snapped to an edge?
+    static hung := 0           ; a window whose app has stopped responding
+    static saidOn := ""        ; the screen of the last message
 
     static Reset() {
         this.ids := ["one"]
@@ -142,6 +152,7 @@ class Fake {
         this.active := 0
         this.input := false
         this.snapped := false
+        this.hung := 0
     }
 
     static IndexOf(hwnd) {
@@ -244,11 +255,14 @@ TOP := "(2560,-255 1080x960)", BOTTOM := "(2560,705 1080x960)"
 
 ; ---------------------------------------------------------------- what the user does
 
+RealIsSnapped := Sys.GetOwnPropDesc("IsSnapped").Call
+
 Replace(Sys, {
     Active: (this) => Fake.active,
     Cursor: (this, &x, &y) => (x := Fake.pointer.x, y := Fake.pointer.y),
     RecentInput: (this) => Fake.input,
-    IsSnapped: (this, hwnd) => Fake.snapped
+    IsSnapped: (this, hwnd) => Fake.snapped,
+    IsHung: (this, hwnd) => Fake.hung = hwnd
 })
 
 ; Drags a window by its title bar and lets go with the pointer at a point
@@ -281,7 +295,7 @@ MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
 
 Replace(Sys, {Activate: (this, hwnd) => DllCall("IsWindow", "Ptr", hwnd) && Fake.Do("activate " WinGetTitle(hwnd))})
 RealDraw := Notice.GetOwnPropDesc("Draw").Call
-Replace(Notice, {Draw: (this, text, *) => Fake.Do("say " text)})
+Replace(Notice, {Draw: (this, text, screen) => (Fake.saidOn := screen.key, Fake.Do("say " text))})
 Replace(Tray, {Update: (this) => 0})
 
 ; Everything the tiler did to the session so far, in order
