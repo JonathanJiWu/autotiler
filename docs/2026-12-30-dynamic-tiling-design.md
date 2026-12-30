@@ -1,0 +1,71 @@
+# AutoTiler: dynamic tiling
+
+Design agreed on 2026-12-30. It replaces the fixed 3+2 slots with a layout that adjusts itself.
+
+## Why
+
+The tiler should keep windows tidy without help. Today it does not: re-tile reverses the order on every press, windows end up stacked on one tile, maximized and slow-starting windows are missed, and new windows interrupt full-screen games.
+
+## Decided by the user
+
+- When a window closes, the others **spread out** to fill the screen, and the layout is **dynamic**.
+- The big screen holds up to 3 columns and the portrait screen up to 2 rows. A sixth window goes to the next virtual desktop.
+- The existing shortcuts and the single AutoHotkey script stay.
+
+## How it behaves
+
+| Situation | Result |
+|---|---|
+| 1, 2 or 3 windows on the big screen | Full screen, halves, thirds |
+| 1 or 2 windows on the portrait screen | Full screen, top and bottom halves |
+| A window opens | It joins the big screen if there is room, then the portrait screen, however slowly it starts. The others make room |
+| A window closes, is minimized or goes to the tray | The others on that screen fill the space |
+| It comes back | It returns to its old position if there is room, otherwise it is treated like a new window |
+| Both screens are full | It goes to the next desktop with room. You go along only if you opened it, never out of a full-screen program |
+| You drag a window onto another one | They swap |
+| You move a window to the other screen, by mouse or Win+Shift+Arrow | It joins that screen, or swaps if that screen is full |
+| You snap a window with Win+Left or Win+Right | It swaps with the first or last window |
+| You resize a window by hand | Its neighbors take up the difference until a window joins or leaves |
+| You maximize a window | It covers the screen and keeps its place. Restoring it puts it back |
+| An app cannot shrink to its share | It gets the size it needs and its neighbors share the rest |
+| Ctrl+Win+R | Every resizable window on this desktop goes back into the grid, in the same order and with equal sizes. Pressing it again changes nothing |
+| Ctrl+Win+T | Takes the active window out of the grid and keeps it on top, or puts it back |
+| Ctrl+Win+P | Pauses. Resuming tidies up whatever changed meanwhile |
+| A screen sleeps or is unplugged | Its windows are left alone and return to their places when it comes back |
+| The tiler starts or is reloaded | Open windows are adopted where they are, in the order they are in |
+
+Left alone: games, full-screen programs, always-on-top windows such as picture-in-picture, dialogs, windows that cannot be resized, and anything pinned to all desktops.
+
+App shortcuts go to the app's window on any desktop, or start the app without administrator rights. Win+B starts the Steam copy of Blender.
+
+A small on-screen message in the theme's colors replaces the tooltip. The tray icon shows whether tiling is paused, and its menu lists the shortcuts.
+
+## What would make this a failure
+
+- Taking focus from, resizing or leaving a full-screen game.
+- Two windows on one tile, or a window that is silently forgotten.
+- Fighting: with Frameless, with an app that insists on its own size, or with the user.
+- An error box over whatever the user is doing.
+
+## Constraints
+
+- The tiler runs as administrator through the scheduled task `AutoTiler`, which starts `C:\tool\AutoTiler.ahk`. Neither the task nor the path changes.
+- `Frameless.exe` enlarges tiled windows by the strip it clips off, except File Explorer. Positions are therefore calculated from the visible area.
+- Both taskbars auto-hide, so a maximized window covers the whole monitor.
+- Calls to `VirtualDesktopAccessor.dll` take 1 to 2 ms each, and a Windows update can break it. Tiling on the current desktop must work without it.
+
+## Approaches
+
+1. **Rebuild the core around what is on screen** (chosen). A few times a second, and at once when a window opens or closes, the script compares the real windows with the layout and corrects the difference. A missed event cannot leave it out of step for long.
+2. **Patch the existing functions.** Less new code, but the remembered slot list, which causes most of the faults, would stay.
+3. **Switch to another tiler such as GlazeWM or komorebi.** These bring their own workspaces instead of Windows' virtual desktops, and the 3+2 layout and shortcuts would have to be rebuilt in their settings.
+
+## Left to the builder
+
+- How often to check, how windows are recognized as ready, and the look of the message and icon.
+- Tests run on a separate invisible desktop, so the user's screen is never touched. They live in `C:\tool\tests`.
+
+## Not included
+
+- New shortcuts for moving windows from tile to tile. Windows' own Win+Arrow and Win+Shift+Arrow do this with the dynamic layout.
+- Restricting who can edit the script. It runs as administrator, but any program on this PC can change it.
