@@ -16,7 +16,8 @@ Test("dragging the edge between two windows resizes both", ResizeRightEdge)
 Test("dragging a window's left edge works as well", ResizeLeftEdge)
 Test("a hand-made split is reset when a window joins", ResizeThenJoin)
 Test("nobody is squeezed away by a resize", ResizeTooFar)
-Test("an app that keeps moving itself is left alone after a few tries", Insists)
+Test("an app that moves itself back at once is left alone after a few tries", () => Insists(30))
+Test("an app that moves itself back a little later is left alone too", () => Insists(110))
 Test("windows of a screen that is switched off return when it comes back", ScreenAway)
 Test("a game that changes the resolution does not shuffle the windows behind it", GameResolution)
 Test("a window that closes while you drag it does not stop the tiler", ClosedWhileDragging)
@@ -124,7 +125,7 @@ ResizeTooFar() {
     Expect(At(a) At(b), "(0,0 2160x1440)(2160,0 400x1440)")
 }
 
-Insists() {
+Insists(pause) {
     a := Open("A"), b := Open("B"), Settle()
     back := 0
     MoveBack() {
@@ -133,9 +134,9 @@ Insists() {
             WinMove(700, 300, 500, 400, a)
         }
     }
-    SetTimer(MoveBack, 30)
-    Loop 60 {
-        Tidy(), Sleep(30)
+    SetTimer(MoveBack, pause)
+    Loop 100 {
+        Tidy(), Sleep(15)
     }
     SetTimer(MoveBack, 0)
     Expect(back >= 2 && back <= 7, true, "it had to move itself back " back " times")

@@ -364,7 +364,7 @@ Tidy(force := false, follow := true) {
 
         ForgetClosed()
         adopt := !visited.Has(desk)
-        noRoom := Arrange(desk, screens, WindowsHere(desk, adopt), adopt)
+        noRoom := Arrange(desk, screens, WindowsHere(desk, adopt || force), adopt)
         visited[desk] := true
         if (noRoom.Length) {
             Overflow(noRoom, follow && !adopt)
@@ -397,8 +397,9 @@ ForgetClosed() {
 
 IsInGrid(hwnd, desk) => places.Has(hwnd) && places[hwnd].here && places[hwnd].desk = desk
 
-; The windows on the current desktop that belong in the grid, front to back
-WindowsHere(desk, adopt := false) {
+; The windows on the current desktop that belong in the grid, front to back. At once means that new windows do not have to
+; wait.
+WindowsHere(desk, atOnce := false) {
     list := []
     visible := Map()
     for hwnd in WinGetList() {    ; Leaves out hidden windows and other desktops
@@ -412,7 +413,7 @@ WindowsHere(desk, adopt := false) {
             if (CanTile(hwnd) || IsFullscreen(hwnd)) {
                 list.Push(hwnd)
             }
-        } else if (IsReady(hwnd, desk, adopt)) {
+        } else if (IsReady(hwnd, desk, atOnce)) {
             list.Push(hwnd)
         }
     }
@@ -425,8 +426,8 @@ WindowsHere(desk, adopt := false) {
 }
 
 ; Is a window that is not in the grid ready to join it? A new one first gets a moment to finish drawing its frame; one
-; that is adopted or comes back does not need that.
-IsReady(hwnd, desk, adopt) {
+; that comes back does not need that.
+IsReady(hwnd, desk, atOnce) {
     if (!CanTile(hwnd) || IsFullscreen(hwnd)) {
         return false
     }
@@ -435,7 +436,7 @@ IsReady(hwnd, desk, adopt) {
         waiting[hwnd] := {since: now, next: 0, desk: ""}
     }
     age := now - waiting[hwnd].since
-    if (age < NEW_WINDOW_DELAY_MS && !adopt && !places.Has(hwnd)) {
+    if (age < NEW_WINDOW_DELAY_MS && !atOnce && !places.Has(hwnd)) {
         Kick(NEW_WINDOW_DELAY_MS - age + 10)
         return false
     }

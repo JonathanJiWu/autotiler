@@ -55,11 +55,9 @@ RetileInsisting() {
 }
 
 RetileSeven() {
+    w := Five()
     TogglePause()    ; otherwise the extra ones would have gone already
-    w := []
-    for title in ["A", "B", "C", "D", "E", "F", "G"] {
-        w.Push(Open(title))
-    }
+    w.Push(Open("F")), w.Push(Open("G"))
     Fake.active := w[7], Fake.actions := []
     Retile(), Settle()
     Expect(At(w[1]) At(w[2]) At(w[3]) At(w[4]) At(w[5]), THIRD1 THIRD2 THIRD3 TOP BOTTOM, "five")
