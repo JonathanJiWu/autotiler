@@ -18,6 +18,7 @@ Test("a window that has just closed is no problem", ClosedWindow)
 Test("programs on the ignore list are left alone", IgnoredProgram)
 
 Test("a maximized window is not full screen, even without a visible taskbar", MaximizedIsNotFullscreen)
+Test("a window whose tile is the whole screen is not full screen", FillingIsNotFullscreen)
 Test("a borderless window over a whole monitor is full screen", BorderlessIsFullscreen)
 Test("a maximized window that drops its frame, like F11 in a browser, is full screen", F11IsFullscreen)
 Test("the desktop itself is not a full-screen program", DesktopIsNotFullscreen)
@@ -63,6 +64,13 @@ MaximizedIsNotFullscreen() {
     WinMaximize(hwnd)
     Sleep(50)
     Expect(OuterRect(hwnd), "(-4,-4 2568x1448)", "covers the monitor")
+    Expect(IsFullscreen(hwnd), false)
+}
+
+FillingIsNotFullscreen() {
+    hwnd := Win("App")
+    WinMove(0, 0, 2560, 1440, hwnd)
+    Expect(OuterRect(hwnd), "(0,0 2560x1440)", "covers the monitor")
     Expect(IsFullscreen(hwnd), false)
 }
 
@@ -132,30 +140,30 @@ Describe(screens) {
 
 TheTwoScreens() {
     global monitors := [PORTRAIT_MONITOR, BIG_MONITOR]    ; the order Windows lists them in does not matter
-    Expect(Describe(Screens()), "L1:columns3(0,0 2560x1440) P1:rows2(2560,-255 1080x1920)")
+    Expect(Describe(GetScreens()), "L1:columns3(0,0 2560x1440) P1:rows2(2560,-255 1080x1920)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 WidestFirst() {
     global monitors := [{full: {l: -1920, t: 0, r: 0, b: 1080}, work: {l: -1920, t: 0, r: 0, b: 1080}}, BIG_MONITOR]
-    Expect(Describe(Screens()), "L1:columns3(0,0 2560x1440) L2:columns3(-1920,0 1920x1080)")
+    Expect(Describe(GetScreens()), "L1:columns3(0,0 2560x1440) L2:columns3(-1920,0 1920x1080)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 OnlyPortrait() {
     global monitors := [PORTRAIT_MONITOR]
-    Expect(Describe(Screens()), "P1:rows2(2560,-255 1080x1920)")
+    Expect(Describe(GetScreens()), "P1:rows2(2560,-255 1080x1920)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 TaskbarSpace() {
     global monitors := [{full: BIG_MONITOR.full, work: {l: 0, t: 0, r: 2560, b: 1392}}]
-    Expect(Describe(Screens()), "L1:columns3(0,0 2560x1392)")
+    Expect(Describe(GetScreens()), "L1:columns3(0,0 2560x1392)")
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
 }
 
 NearestScreen() {
-    list := Screens()
+    list := GetScreens()
     Expect(ScreenAt(list, 100, 100).key, "L1", "on the big screen")
     Expect(ScreenAt(list, 2600, 1600).key, "P1", "on the portrait screen")
     Expect(ScreenAt(list, -500, 700).key, "L1", "left of everything")

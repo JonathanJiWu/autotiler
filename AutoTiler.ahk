@@ -33,6 +33,8 @@ MAX_COLUMNS := 3             ; Windows side by side on a landscape screen
 MAX_ROWS := 2                ; Windows on top of each other on a portrait screen
 GAP_PX := 0                  ; Space around and between windows
 NEW_WINDOW_DELAY_MS := 150   ; Let a new window finish drawing its frame before it is tiled
+DESKTOP_SETTLE_MS := 300     ; After a switch to another desktop, wait until its windows have appeared
+SCREENS_SETTLE_MS := 800     ; After a screen has come, gone or changed size, wait until Windows is done with it
 
 ; Programs that are never tiled (lowercase)
 IGNORED_PROCESSES := [
@@ -66,14 +68,386 @@ GAME_CLASSES := ["UnrealWindow", "UnityWndClass", "SDL_app", "Valve001"]
 NOT_GAMES := ["blender.exe"]
 
 ; =========================
-; START
+; KEEPING THE GRID TIDY
 ; =========================
 
-if (A_LineFile = A_ScriptFullPath) {    ; Not when the tests include this file
-    Main()
+; Where each window belongs: window -> {
+;   desk, screen    its desktop (id) and screen (key)
+;   order           windows on a screen are sorted by this number; kept while a window is away, so it finds its place again
+;   here            is it in the grid right now? Not while it is minimized, hidden or floating
+;   target          the tile it was last sent to, or 0
+;   rest            where it came to rest, or 0 while it is on its way
+;   tries           how often it has been sent to this tile
+;   cloakedAt       since when it has been invisible without being hidden, or 0
+; }
+places := Map()
+shares := Map()     ; "desktop|screen" -> sizes, after a window has been resized by hand
+layouts := Map()    ; "desktop|screen" -> {of, tiles}: the tiles worked out last, and for which windows
+waiting := Map()    ; window -> {since, next}: windows that are not in the grid yet
+visited := Map()    ; desktops that have been tidied since the tiler started
+
+; Compares what is on the screen with the places it remembers, and corrects the difference. Costs little when nothing
+; has changed, so it can run often.
+Tidy() {
+    static lastDesk := "", deskSince := 0, lastScreens := "", screensSince := 0
+
+    wasCritical := Critical()    ; A shortcut pressed meanwhile waits until this is done
+    try {
+        UsePixels()
+        screens := GetScreens()
+        layout := ""
+        for screen in screens {
+            layout .= Format("{}:{},{},{},{} ", screen.key, screen.x, screen.y, screen.w, screen.h)
+        }
+        if (layout != lastScreens) {
+            lastScreens := layout
+            screensSince := A_TickCount
+        }
+        desk := Desktops.CurrentId()
+        if (desk != lastDesk) {
+            lastDesk := desk
+            deskSince := A_TickCount
+        }
+        calmAt := Max(screensSince + SCREENS_SETTLE_MS, deskSince + DESKTOP_SETTLE_MS)
+        if (A_TickCount < calmAt) {
+            Kick(calmAt - A_TickCount + 10)
+            return
+        }
+
+        ForgetClosed()
+        adopt := !visited.Has(desk)
+        Arrange(desk, screens, WindowsHere(desk, adopt), adopt)
+        visited[desk] := true
+    } finally {
+        Critical(wasCritical)
+    }
 }
 
-Main() {
+; Runs Tidy() soon. Several reasons in a row lead to one run.
+Kick(delay := 60) {
+    SetTimer(TidySoon, -delay)
+}
+
+TidySoon() => Tidy()
+
+ForgetClosed() {
+    for list in [places, waiting] {
+        closed := []
+        for hwnd in list {
+            if (!DllCall("IsWindow", "Ptr", hwnd)) {
+                closed.Push(hwnd)
+            }
+        }
+        for hwnd in closed {
+            list.Delete(hwnd)
+        }
+    }
+}
+
+IsInGrid(hwnd, desk) => places.Has(hwnd) && places[hwnd].here && places[hwnd].desk = desk
+
+; The windows on the current desktop that belong in the grid, front to back
+WindowsHere(desk, adopt := false) {
+    list := []
+    visible := Map()
+    for hwnd in WinGetList() {    ; Leaves out hidden windows and other desktops
+        visible[hwnd] := true
+        if (IsMinimized(hwnd)) {
+            continue
+        }
+        ; A window that is already in the grid stays there when it goes full screen, although it drops its frame then
+        if (IsInGrid(hwnd, desk) ? CanTile(hwnd) || IsFullscreen(hwnd) : IsReady(hwnd, adopt)) {
+            list.Push(hwnd)
+        }
+    }
+    for hwnd, place in places {
+        if (IsInGrid(hwnd, desk) && !visible.Has(hwnd) && IsBrieflyCloaked(hwnd, place)) {
+            list.Push(hwnd)
+        }
+    }
+    return list
+}
+
+; Is a window that is not in the grid ready to join it? A new one first gets a moment to finish drawing its frame; one
+; that is adopted or comes back does not need that.
+IsReady(hwnd, adopt := false) {
+    if (!CanTile(hwnd) || IsFullscreen(hwnd)) {
+        return false
+    }
+    now := A_TickCount
+    if (!waiting.Has(hwnd)) {
+        waiting[hwnd] := {since: now, next: 0}
+    }
+    age := now - waiting[hwnd].since
+    if (age < NEW_WINDOW_DELAY_MS && !adopt && !places.Has(hwnd)) {
+        Kick(NEW_WINDOW_DELAY_MS - age + 10)
+        return false
+    }
+    if (now < waiting[hwnd].next) {
+        return false
+    }
+    if (!Desktops.IsOnCurrent(hwnd)) {
+        waiting[hwnd].next := now + (age < 3000 ? 200 : 5000)    ; Asking is slow, so not at every look
+        return false
+    }
+    return true
+}
+
+; While Windows switches desktops, a window can be invisible for a moment although it has not gone anywhere
+IsBrieflyCloaked(hwnd, place) {
+    static DWMWA_CLOAKED := 14
+
+    cloaked := 0
+    DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", 4)
+    if (!cloaked || IsMinimized(hwnd) || !DllCall("IsWindowVisible", "Ptr", hwnd)) {
+        return false
+    }
+    if (!place.cloakedAt) {
+        place.cloakedAt := A_TickCount
+    }
+    return A_TickCount - place.cloakedAt < 500
+}
+
+; Puts the given windows of a desktop into the grid, and returns the ones there is no room for. With adopt, windows
+; keep the screen they are on and the order they are in; that is how the tiler takes over a desktop it has not seen yet.
+Arrange(desk, screens, windows, adopt := false) {
+    present := Map()
+    for hwnd in windows {
+        present[hwnd] := true
+    }
+    groups := Map()    ; screen key -> its windows, in order
+    for screen in screens {
+        groups[screen.key] := []
+    }
+    for hwnd, place in places {
+        if (IsInGrid(hwnd, desk)) {
+            if (!present.Has(hwnd)) {
+                place.here := false
+            } else if (groups.Has(place.screen)) {
+                AddInOrder(groups[place.screen], hwnd)
+            }    ; Otherwise its screen is away, and it is left alone until the screen returns
+        }
+    }
+
+    noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt)
+
+    for screen in screens {
+        group := groups[screen.key]
+        if (group.Length) {
+            tiles := TilesFor(desk, screen, group)
+            for i, hwnd in group {
+                PutInPlace(hwnd, places[hwnd], tiles[i])
+            }
+        }
+    }
+    return noRoom
+}
+
+; Finds a place for the windows that are not in the grid yet
+PlaceNewcomers(desk, screens, groups, windows, adopt) {
+    newcomers := []
+    Loop windows.Length {
+        hwnd := windows[windows.Length + 1 - A_Index]    ; From back to front: the oldest first
+        if (!IsInGrid(hwnd, desk)) {
+            newcomers.Push(hwnd)
+        }
+    }
+    if (adopt) {
+        newcomers := ByPosition(newcomers, screens)
+    }
+
+    undecided := []
+    for hwnd in newcomers {
+        place := places.Get(hwnd, 0)
+        key := ""
+        if (place && place.desk = desk) {
+            key := place.screen          ; It is back
+            order := place.order
+        } else {
+            order := NextOrder()
+            if (adopt) {
+                key := ScreenOf(hwnd, screens).key
+            } else if (IsMaximized(hwnd)) {
+                Unmaximize(hwnd)         ; It opened that way because it was closed that way
+            }
+        }
+        screen := ScreenByKey(screens, key)
+        if (screen && groups[key].Length < screen.cap) {
+            Join(hwnd, desk, key, order, groups)
+        } else {
+            undecided.Push(hwnd)
+        }
+    }
+
+    noRoom := []
+    for hwnd in undecided {
+        screen := FindRoom(screens, groups)
+        if (screen) {
+            Join(hwnd, desk, screen.key, NextOrder(), groups)
+        } else {
+            noRoom.Push(hwnd)
+        }
+    }
+    return noRoom
+}
+
+Join(hwnd, desk, key, order, groups) {
+    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, cloakedAt: 0}
+    AddInOrder(groups[key], hwnd)
+    if (waiting.Has(hwnd)) {
+        waiting.Delete(hwnd)
+    }
+}
+
+FindRoom(screens, groups) {
+    for screen in screens {
+        if (groups[screen.key].Length < screen.cap) {
+            return screen
+        }
+    }
+    return 0
+}
+
+AddInOrder(group, hwnd) {
+    at := 1
+    while (at <= group.Length && places[group[at]].order <= places[hwnd].order) {
+        at += 1
+    }
+    group.InsertAt(at, hwnd)
+}
+
+NextOrder() {
+    static last := 0
+    return ++last
+}
+
+; Sorts windows by where they are on their screen: left to right, or top to bottom. Equal ones keep their order.
+ByPosition(windows, screens) {
+    sorted := []
+    positions := []
+    for hwnd in windows {
+        rect := VisibleRect(hwnd)
+        position := !rect ? 0 : ScreenOf(hwnd, screens).across ? rect.x + rect.w / 2 : rect.y + rect.h / 2
+        at := sorted.Length + 1
+        while (at > 1 && positions[at - 1] > position) {
+            at -= 1
+        }
+        sorted.InsertAt(at, hwnd)
+        positions.InsertAt(at, position)
+    }
+    return sorted
+}
+
+; The tiles for the windows on a screen. Worked out again only when the windows, their shares or the screen have
+; changed, because every window is asked for its smallest size.
+TilesFor(desk, screen, group) {
+    key := desk "|" screen.key
+    if (!shares.Has(key) || shares[key].Length != group.Length) {
+        shares[key] := []
+        Loop group.Length {
+            shares[key].Push(1)
+        }
+    }
+    of := Format("{},{},{},{}", screen.x, screen.y, screen.w, screen.h)
+    for i, hwnd in group {
+        of .= "|" hwnd "*" shares[key][i]
+    }
+    if (!layouts.Has(key) || layouts[key].of != of) {
+        smallest := []
+        for hwnd in group {
+            size := group.Length > 1 ? SmallestSize(hwnd) : {w: 0, h: 0}
+            smallest.Push(screen.across ? size.w : size.h)
+        }
+        layouts[key] := {of: of, tiles: TileRects(screen, shares[key], smallest, GAP_PX)}
+    }
+    return layouts[key].tiles
+}
+
+; Brings a window to its tile. Asks again if it does not get there, and settles for less if it insists on its own size.
+PutInPlace(hwnd, place, tile) {
+    static MAX_TRIES := 3
+
+    place.cloakedAt := 0
+    if (IsMaximized(hwnd) || IsFullscreen(hwnd)) {
+        place.target := 0    ; It covers the screen for now, and goes to its tile afterwards
+        return
+    }
+    rect := VisibleRect(hwnd)
+    if (!rect) {
+        return
+    }
+    if (!IsSame(place.target, tile)) {
+        place.target := tile
+        place.rest := 0
+        place.tries := 0
+    }
+    if (IsSame(rect, tile) || (place.rest && IsSame(rect, place.rest))) {
+        place.rest := rect
+        place.tries := 0
+    } else if (place.tries < MAX_TRIES) {
+        place.rest := 0
+        place.tries += 1
+        PlaceVisible(hwnd, tile)
+        Kick(80)
+    } else {
+        place.rest := rect
+    }
+}
+
+; =========================
+; VIRTUAL DESKTOPS
+; =========================
+
+; Windows has no public way to manage its virtual desktops, so this goes through VirtualDesktopAccessor.dll. A Windows
+; update can break it. Everything then works as if there were only one desktop. A call takes 1 to 2 ms.
+class Desktops {
+    static calls := Map()    ; function name -> address
+
+    static Load() {
+        library := DllCall("LoadLibrary", "Str", A_ScriptDir "\VirtualDesktopAccessor.dll", "Ptr")
+        for name in ["GetDesktopCount", "GetCurrentDesktopNumber", "GetDesktopIdByNumber", "GetWindowDesktopNumber"
+            , "MoveWindowToDesktopNumber", "GoToDesktopNumber", "CreateDesktop"] {
+            address := library ? DllCall("GetProcAddress", "Ptr", library, "AStr", name, "Ptr") : 0
+            if (address) {
+                this.calls[name] := address
+            }
+        }
+    }
+
+    static Ask(name, arguments*) => this.calls.Has(name) ? DllCall(this.calls[name], arguments*) : -1    ; -1: failed
+
+    ; Desktops are numbered from 0
+    static Count() => this.Ask("GetDesktopCount", "Int")
+    static Current() => this.Ask("GetCurrentDesktopNumber", "Int")
+    static Of(hwnd) => this.Ask("GetWindowDesktopNumber", "Ptr", hwnd, "Int")
+    static Move(hwnd, index) => this.Ask("MoveWindowToDesktopNumber", "Ptr", hwnd, "Int", index, "Int") != -1
+    static Go(index) => this.Ask("GoToDesktopNumber", "Int", index, "Int") != -1
+    static Create() => this.Ask("CreateDesktop", "Int") != -1
+    static Works() => this.Count() > 0
+
+    ; Right after a switch, windows of the other desktop can still be visible. Windows that are pinned to all desktops
+    ; have no number and do not count.
+    static IsOnCurrent(hwnd) {
+        index := this.Of(hwnd)
+        return index >= 0 ? index = this.Current() : !this.Works()
+    }
+
+    ; A desktop's id stays the same when desktops before it are removed. This one is quick, because Windows keeps it in
+    ; the registry.
+    static CurrentId() {
+        id := RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops", "CurrentVirtualDesktop", "")
+        return id != "" ? id : this.Id(this.Current())
+    }
+
+    static Id(index) {
+        bytes := Buffer(16, 0)
+        this.Ask("GetDesktopIdByNumber", "Ptr", bytes, "Int", index, "Ptr")
+        id := ""
+        Loop 16 {
+            id .= Format("{:02X}", NumGet(bytes, A_Index - 1, "UChar"))
+        }
+        return id
+    }
 }
 
 ; =========================
@@ -140,7 +514,7 @@ TileRects(screen, weights, mins, gap := 0) {
 
 ; The screens that windows can be tiled on. The widest landscape screen comes first, portrait screens last. The key
 ; stays the same when Windows renumbers its displays.
-Screens() {
+GetScreens() {
     landscape := []
     portrait := []
     for monitor in Sys.Monitors() {
@@ -183,6 +557,21 @@ ScreenAt(screens, x, y) {
         }
     }
     return nearest
+}
+
+; The screen a window is on, judged by its middle
+ScreenOf(hwnd, screens) {
+    rect := VisibleRect(hwnd)
+    return rect ? ScreenAt(screens, rect.x + rect.w / 2, rect.y + rect.h / 2) : screens[1]
+}
+
+ScreenByKey(screens, key) {
+    for screen in screens {
+        if (screen.key = key) {
+            return screen
+        }
+    }
+    return 0
 }
 
 ; =========================
@@ -234,8 +623,9 @@ LooksLikeGame(path, class) {
     return InStr(path, "\steamapps\common\") > 0 || HasItem(GAME_CLASSES, class) || Sys.KnownGames().Has(path)
 }
 
-; Does this window cover a whole monitor on purpose? A maximized window does not count, although it covers the monitor
-; too when the taskbar hides itself. A program that goes full screen drops its resize border.
+; Is this window in full screen, like a game or a video? Covering the monitor is not enough: when the taskbar hides itself, a
+; maximized window does that too, and so does a window that has the screen to itself. But a program that goes full screen
+; drops its resize border.
 IsFullscreen(hwnd) {
     static WS_THICKFRAME := 0x40000
     static SHELL := ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
@@ -244,7 +634,7 @@ IsFullscreen(hwnd) {
         return false
     }
     try {
-        if (HasItem(SHELL, WinGetClass(hwnd)) || (IsMaximized(hwnd) && WinGetStyle(hwnd) & WS_THICKFRAME)) {
+        if (WinGetStyle(hwnd) & WS_THICKFRAME || HasItem(SHELL, WinGetClass(hwnd))) {
             return false
         }
         WinGetPos(&x, &y, &w, &h, hwnd)
@@ -262,6 +652,13 @@ IsFullscreen(hwnd) {
 
 IsMaximized(hwnd) => DllCall("IsZoomed", "Ptr", hwnd)
 IsMinimized(hwnd) => DllCall("IsIconic", "Ptr", hwnd)
+
+; Returns a maximized window to its normal size without giving it the focus
+Unmaximize(hwnd) {
+    static SW_SHOWNOACTIVATE := 4
+
+    DllCall("ShowWindowAsync", "Ptr", hwnd, "Int", SW_SHOWNOACTIVATE)
+}
 
 ; The strip along each edge of a window that cannot be seen: the invisible border of an ordinary theme, or the frame
 ; that Frameless clips off. Frameless never enlarges File Explorer, so its strip counts as visible.
@@ -339,6 +736,18 @@ SmallestSize(hwnd) {
     return {w: Max(0, NumGet(info, 24, "Int") - hidden.l - hidden.r), h: Max(0, NumGet(info, 28, "Int") - hidden.t - hidden.b)}
 }
 
+; Are two rectangles the same, give or take a pixel or two of rounding?
+IsSame(a, b) {
+    return a && b && Abs(a.x - b.x) <= 2 && Abs(a.y - b.y) <= 2 && Abs(a.w - b.w) <= 2 && Abs(a.h - b.h) <= 2
+}
+
+; Makes positions exact when screens have different scaling
+UsePixels() {
+    static PER_MONITOR_AWARE_V2 := -4
+
+    DllCall("SetThreadDpiAwarenessContext", "Ptr", PER_MONITOR_AWARE_V2, "Ptr")
+}
+
 HasItem(list, item) {
     for entry in list {
         if (entry = item) {
@@ -379,4 +788,15 @@ class Sys {
         }
         return games
     }
+}
+
+; =========================
+; START
+; =========================
+
+if (A_LineFile = A_ScriptFullPath) {    ; Not when the tests include this file
+    Main()
+}
+
+Main() {
 }

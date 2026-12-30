@@ -2,7 +2,7 @@
 #   pwsh -File run.ps1                      all tests
 #   pwsh -File run.ps1 -Only layout,moves   only test_layout.ahk and test_moves.ahk
 # Exit code 1 if anything fails. Only ever stops processes it started itself.
-param([string]$Only = '', [int]$TimeoutSec = 55, [string]$Exe = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe')
+param([string]$Only = '', [int]$TimeoutSec = 40, [string]$Exe = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe')
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Threading.Tasks;
 public static class InvisibleDesktop {

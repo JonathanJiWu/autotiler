@@ -70,7 +70,7 @@ There is no repository in `C:\tool`, so each task ends with a green run of `test
 **Files:** Modify `AutoTiler.ahk`; create `tests/test_windows.ahk`, `tests/window.ahk`
 
 **Interfaces:**
-- Produces: `Screens()`, landscapes widest first with keys `L1`, `L2`.., then portraits tallest first with keys `P1`..; `ScreenAt(screens, x, y)`, the nearest screen; `Insets(hwnd) -> {l,t,r,b}`; `VisibleRect(hwnd) -> {x,y,w,h}` or 0; `PlaceVisible(hwnd, rect)`; `SmallestSize(hwnd) -> {w,h}`; `IsFullscreen(hwnd)`; `LooksLikeGame(path, class)`; `CanTile(hwnd)`.
+- Produces: `GetScreens()`, landscapes widest first with keys `L1`, `L2`.., then portraits tallest first with keys `P1`..; `ScreenAt(screens, x, y)`, the nearest screen; `Insets(hwnd) -> {l,t,r,b}`; `VisibleRect(hwnd) -> {x,y,w,h}` or 0; `PlaceVisible(hwnd, rect)`; `SmallestSize(hwnd) -> {w,h}`; `IsFullscreen(hwnd)`; `LooksLikeGame(path, class)`; `CanTile(hwnd)`.
 
 - [ ] **Step 1: Write the failing tests**
 
