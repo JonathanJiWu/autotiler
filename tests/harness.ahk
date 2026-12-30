@@ -225,7 +225,7 @@ Forget() {
     layouts.Clear()
     waiting.Clear()
     visited.Clear()
-    global serviceRetryAt := 0
+    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0
 }
 
 ; The tiles on the user's screens
@@ -310,3 +310,5 @@ Game() {
     Fake.active := hwnd
     return hwnd
 }
+
+Replace(Sys, {Launch: (this, file) => Fake.Do("launch " file)})

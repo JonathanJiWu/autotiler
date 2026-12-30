@@ -67,6 +67,239 @@ IGNORED_CLASSES := [
 GAME_CLASSES := ["UnrealWindow", "UnityWndClass", "SDL_app", "Valve001"]
 NOT_GAMES := ["blender.exe"]
 
+; Apps with a shortcut. exe is the program that owns the app's window; run is what starts it.
+APPS := [
+    {key: "#f", label: "Win+F", name: "Firefox", exe: "firefox.exe", run: "firefox.exe"},
+    {key: "#Enter", label: "Win+Enter", name: "Terminal", exe: "WindowsTerminal.exe", run: "wt.exe"},
+    {key: "#b", label: "Win+B", name: "Blender", exe: "blender.exe"
+        , run: "C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"},
+    {key: "#c", label: "Win+C", name: "VS Code", exe: "Code.exe"
+        , run: EnvGet("LOCALAPPDATA") "\Programs\Microsoft VS Code\Code.exe"}
+]
+
+; All shortcuts. The tray menu shows this list. ^ is Ctrl, # is Win; $ stops Win+F1 from opening Windows' help.
+SHORTCUTS := [
+    {key: "^#p", label: "Ctrl+Win+P", does: "Pause or resume tiling", run: TogglePause},
+    {key: "^#r", label: "Ctrl+Win+R", does: "Put every window on this desktop back in the grid", run: Retile},
+    {key: "^#t", label: "Ctrl+Win+T", does: "Take the active window out of the grid, or put it back", run: ToggleFloat}
+]
+Loop 9 {
+    SHORTCUTS.Push({key: "$#F" A_Index, label: "Win+F" A_Index, does: "Go to desktop " A_Index, run: GoToDesktop.Bind(A_Index)})
+}
+for app in APPS {
+    SHORTCUTS.Push({key: app.key, label: app.label, does: "Go to " app.name ", or start it", run: OpenApp.Bind(app)})
+}
+
+; =========================
+; WHAT THE SHORTCUTS DO
+; =========================
+
+paused := false
+expected := 0    ; {exe, until}: an app that was started with a shortcut, and whose window has not opened yet
+
+; Puts every window on this desktop back in the grid, in the same order and with equal sizes. Extra windows go to the
+; next desktop, but you stay here.
+Retile(*) {
+    UsePixels()
+    screens := GetScreens()
+    desk := Desktops.CurrentId()
+    for screen in screens {
+        if (shares.Has(desk "|" screen.key)) {
+            shares.Delete(desk "|" screen.key)
+        }
+    }
+    for hwnd in WinGetList() {
+        if (IsFloating(hwnd)) {
+            StopFloating(hwnd)
+        }
+        if (IsInGrid(hwnd, desk)) {
+            place := places[hwnd]
+            place.target := 0    ; Also gives an app that insisted on its own place another chance
+            if (IsMaximized(hwnd) && CanTile(hwnd)) {
+                Unmaximize(hwnd)
+                place.restoring := true
+            }
+            if (!ScreenByKey(screens, place.screen)) {
+                places.Delete(hwnd)    ; Its screen is away: use the ones that are left
+            }
+        }
+    }
+    Tidy(true, false)
+}
+
+; Takes the active window out of the grid and keeps it on top of the others, or puts it back
+ToggleFloat(*) {
+    static WS_EX_TOPMOST := 0x8
+
+    UsePixels()
+    hwnd := Sys.Active()
+    if (!hwnd) {
+        return
+    }
+    if (IsFloating(hwnd) || (IsResizable(hwnd) && WinGetExStyle(hwnd) & WS_EX_TOPMOST)) {
+        StopFloating(hwnd)
+    } else if (IsInGrid(hwnd, Desktops.CurrentId()) && !IsFullscreen(hwnd)) {
+        StartFloating(hwnd)
+    } else if (!CanTile(hwnd)) {
+        Notice.Show("This window stays out of the grid")
+        return
+    }
+    Tidy(true)
+}
+
+IsResizable(hwnd) => (WinGetStyle(hwnd) & 0x40000) != 0
+
+; A floating window carries a mark, so it is still known after a restart of the tiler
+IsFloating(hwnd) => DllCall("GetPropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr") != 0
+
+StartFloating(hwnd) {
+    static SHARE := 0.6    ; Of the screen, at most
+
+    screen := ScreenOf(hwnd, GetScreens())
+    rect := VisibleRect(hwnd)
+    if (IsMaximized(hwnd)) {
+        Unmaximize(hwnd)
+    }
+    w := Min(rect.w, Round(screen.w * SHARE))
+    h := Min(rect.h, Round(screen.h * SHARE))
+    places[hwnd].here := false
+    DllCall("SetPropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr", 1)
+    PlaceVisible(hwnd, {x: screen.x + (screen.w - w) // 2, y: screen.y + (screen.h - h) // 2, w: w, h: h})
+    KeepOnTop(hwnd, true)
+}
+
+StopFloating(hwnd) {
+    DllCall("RemovePropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr")
+    KeepOnTop(hwnd, false)
+    Kick(80)
+}
+
+KeepOnTop(hwnd, on) {
+    static HWND_TOPMOST := -1, HWND_NOTOPMOST := -2
+    static SWP_NOSIZE := 0x1, SWP_NOMOVE := 0x2, SWP_NOACTIVATE := 0x10, SWP_ASYNCWINDOWPOS := 0x4000
+
+    DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", on ? HWND_TOPMOST : HWND_NOTOPMOST, "Int", 0, "Int", 0, "Int", 0, "Int", 0
+        , "UInt", SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+}
+
+TogglePause(*) {
+    global paused := !paused, dropped := 0
+
+    Notice.Show(paused ? "Tiling is paused" : "Tiling is on")
+    if (!paused) {
+        places.Clear()     ; Windows may have moved meanwhile: take them over as they are now
+        shares.Clear()
+        visited.Clear()
+        Tidy()
+    }
+}
+
+; Goes to a virtual desktop, counted from 1. Makes the ones that are missing.
+GoToDesktop(number, *) {
+    count := Desktops.Count()
+    while (count > 0 && count < number && Desktops.Create()) {
+        count += 1
+    }
+    if (count < number) {
+        Notice.Show("Windows' desktops do not answer right now")
+        return
+    }
+    SwitchTo(number - 1)
+    SetTimer(FocusFrontWindow, -120)
+}
+
+SwitchTo(index) {
+    if (Desktops.Current() != index) {
+        Desktops.Go(index)
+    }
+    Notice.Show("Desktop " index + 1)
+}
+
+; After a switch, what you type has to go to the window you see in front, not to the one you left
+FocusFrontWindow() {
+    active := Sys.Active()
+    if (active && Desktops.Of(active) = Desktops.Current()) {
+        return
+    }
+    for hwnd in WinGetList() {
+        if (!IsMinimized(hwnd) && IsAppWindow(hwnd)) {
+            Sys.Activate(hwnd)
+            return
+        }
+    }
+    if (background := WinExist("ahk_class Progman")) {
+        Sys.Activate(background)
+    }
+}
+
+; Is this a window that a person would call a window: with a title, not a tool or part of another one?
+IsAppWindow(hwnd) {
+    static WS_EX_TOOLWINDOW := 0x80, WS_EX_NOACTIVATE := 0x8000000, GW_OWNER := 4
+
+    try {
+        return DllCall("IsWindowVisible", "Ptr", hwnd) && WinGetTitle(hwnd) != ""
+            && !(WinGetExStyle(hwnd) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))
+            && !DllCall("GetWindow", "Ptr", hwnd, "UInt", GW_OWNER, "Ptr")
+    }
+    return false
+}
+
+; Goes to an app's window, on whatever desktop it is, or starts the app
+OpenApp(app, *) {
+    global expected
+
+    if (hwnd := FindAppWindow(app.exe)) {
+        index := Desktops.Of(hwnd)
+        if (index >= 0 && index != Desktops.Current()) {
+            SwitchTo(index)
+            SetTimer(() => Sys.Activate(hwnd), -120)    ; Its desktop has to appear first
+        } else {
+            Sys.Activate(hwnd)
+        }
+    } else if (InStr(app.run, "\") && !FileExist(app.run)) {
+        Notice.Show(app.name " was not found at " app.run)
+    } else if (Sys.Launch(app.run)) {
+        expected := {exe: app.exe, until: A_TickCount + 20000}
+    } else {
+        Notice.Show(app.name " could not be started")
+    }
+}
+
+; The front window of a program, preferably on this desktop
+FindAppWindow(exe) {
+    before := DetectHiddenWindows(true)    ; Windows on other desktops count as hidden
+    elsewhere := 0
+    for hwnd in WinGetList("ahk_exe " exe) {
+        if (IsAppWindow(hwnd)) {
+            if (!IsCloaked(hwnd)) {
+                DetectHiddenWindows(before)
+                return hwnd
+            }
+            if (!elsewhere && Desktops.Of(hwnd) >= 0) {
+                elsewhere := hwnd
+            }
+        }
+    }
+    DetectHiddenWindows(before)
+    return elsewhere
+}
+
+; Is this the first window of the app that was started with a shortcut? You asked for it, so it may take the focus.
+IsExpected(hwnd) {
+    global expected
+
+    if (!expected || A_TickCount > expected.until) {
+        return false
+    }
+    try {
+        if (WinGetProcessName(hwnd) = expected.exe) {
+            expected := 0
+            return true
+        }
+    }
+    return false
+}
+
 ; =========================
 ; KEEPING THE GRID TIDY
 ; =========================
@@ -89,9 +322,14 @@ waiting := Map()    ; window -> {since, next, desk}: windows that are not in the
 visited := Map()    ; desktops that have been tidied since the tiler started
 
 ; Compares what is on the screen with the places it remembers, and corrects the difference. Costs little when nothing
-; has changed, so it can run often.
-Tidy() {
+; has changed, so it can run often. With force it also runs while tiling is paused. Without follow you stay on this
+; desktop, even if your window has to go to another one.
+Tidy(force := false, follow := true) {
     static lastDesk := "", deskSince := 0, lastScreens := "", screensSince := 0
+
+    if (paused && !force) {
+        return
+    }
 
     wasCritical := Critical()    ; A shortcut pressed meanwhile waits until this is done
     try {
@@ -127,7 +365,7 @@ Tidy() {
         noRoom := Arrange(desk, screens, WindowsHere(desk, adopt), adopt)
         visited[desk] := true
         if (noRoom.Length) {
-            Overflow(noRoom)
+            Overflow(noRoom, follow && !adopt)
         }
     } finally {
         Critical(wasCritical)
@@ -214,11 +452,7 @@ IsReady(hwnd, desk, adopt) {
 
 ; While Windows switches desktops, a window can be invisible for a moment although it has not gone anywhere
 IsBrieflyCloaked(hwnd, place) {
-    static DWMWA_CLOAKED := 14
-
-    cloaked := 0
-    DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", 4)
-    if (!cloaked || IsMinimized(hwnd) || !DllCall("IsWindowVisible", "Ptr", hwnd)) {
+    if (!IsCloaked(hwnd) || IsMinimized(hwnd) || !DllCall("IsWindowVisible", "Ptr", hwnd)) {
         return false
     }
     if (!place.cloakedAt) {
@@ -330,6 +564,9 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
 }
 
 Join(hwnd, desk, key, order, groups, opened) {
+    if (desk = Desktops.CurrentId() && IsExpected(hwnd) && !Quiet()) {
+        Sys.Activate(hwnd)
+    }
     places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, strikes: 0, strikeAt: 0, cloakedAt: 0
         , restoring: IsMaximized(hwnd) && opened}
     AddInOrder(groups[key], hwnd)
@@ -659,14 +896,13 @@ Overflow(windows, follow := true) {
 
         moved += 1
         last := {hwnd: hwnd, index: index}
-        if (hwnd = active) {
+        if (hwnd = active || IsExpected(hwnd)) {
             yours := last
         }
     }
 
     if (yours && follow && !Quiet()) {
-        Desktops.Go(yours.index)
-        Notice.Show("Desktop " yours.index + 1)
+        SwitchTo(yours.index)
         SetTimer(() => Sys.Activate(yours.hwnd), -120)    ; Its desktop has to appear first
     } else if (moved) {
         Notice.Show(moved = 1 ? ShortTitle(last.hwnd) " is on desktop " last.index + 1 : moved " windows are on the next desktop")
@@ -896,6 +1132,7 @@ CanTile(hwnd) {
             && !(WinGetExStyle(hwnd) & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))
             && WinGetTitle(hwnd) != ""
             && !DllCall("GetWindow", "Ptr", hwnd, "UInt", GW_OWNER, "Ptr")
+            && !IsFloating(hwnd)
             && !IsIgnored(hwnd)
     } catch {
         return false    ; It has just closed
@@ -959,6 +1196,15 @@ IsFullscreen(hwnd) {
 
 IsMaximized(hwnd) => DllCall("IsZoomed", "Ptr", hwnd)
 IsMinimized(hwnd) => DllCall("IsIconic", "Ptr", hwnd)
+
+; Windows hides the windows of other desktops, and those of sleeping Store apps, without calling them hidden
+IsCloaked(hwnd) {
+    static DWMWA_CLOAKED := 14
+
+    cloaked := 0
+    DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", 4)
+    return cloaked != 0
+}
 
 ; Returns a maximized window to its normal size without giving it the focus
 Unmaximize(hwnd) {
@@ -1089,6 +1335,19 @@ class Sys {
         try {
             WinActivate(hwnd)
         }
+    }
+
+    ; Starts a program the way a double-click does. Windows Explorer does it, so that the program does not inherit the
+    ; tiler's administrator rights.
+    static Launch(file) {
+        static VT_UI4 := 0x13, SWC_DESKTOP := 8, ASFW_ANY := 0xFFFFFFFF
+
+        DllCall("AllowSetForegroundWindow", "UInt", ASFW_ANY)
+        try {
+            ComObject("Shell.Application").Windows.Item(ComValue(VT_UI4, SWC_DESKTOP)).Document.Application.ShellExecute(file)
+            return true
+        }
+        return false
     }
 
     static Cursor(&x, &y) {
