@@ -1,7 +1,7 @@
 # Runs the tiler's tests at the same time, each file on its own invisible Windows desktop, so nothing on screen moves.
 #   pwsh -File run.ps1                      all tests
 #   pwsh -File run.ps1 -Only layout,moves   only test_layout.ahk and test_moves.ahk
-# Exit code 1 if anything fails. Only ever stops processes it started itself.
+# Exit code 1 if anything fails. Only ever stops what it or its tests have started.
 param([string]$Only = '', [int]$TimeoutSec = 40, [string]$Exe = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe')
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Threading.Tasks;
@@ -15,19 +15,32 @@ public static class InvisibleDesktop {
   [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
   [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern IntPtr CreateJobObjectW(IntPtr security, IntPtr name);
+  [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] info, int size);
+  [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
   static int count;
+  // A job holds a test and everything the test starts. Windows ends them all when the job closes, so nothing stays behind
+  // on the invisible desktop, even if the test or this runner is stopped
+  static IntPtr NewJob() {
+    const int EXTENDED_LIMITS = 9, SIZE = 144, FLAGS_AT = 16, KILL_ON_JOB_CLOSE = 0x2000;
+    var limits = new byte[SIZE]; BitConverter.GetBytes(KILL_ON_JOB_CLOSE).CopyTo(limits, FLAGS_AT);
+    IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero); SetInformationJobObject(job, EXTENDED_LIMITS, limits, SIZE); return job;
+  }
   static string Run(string cmd, string dir, uint ms) {
     string name = "AutoTilerTest" + Environment.ProcessId + "_" + Interlocked.Increment(ref count);
     IntPtr desktop = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
     if (desktop == IntPtr.Zero) return "could not create an invisible desktop, error " + Marshal.GetLastWin32Error();
     var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), desktop = @"WinSta0\" + name }; PROCESS pi; string result = "";
-    if (!CreateProcessW(null, new StringBuilder(cmd), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, dir, ref si, out pi)) result = "could not start, error " + Marshal.GetLastWin32Error();
+    const uint SUSPENDED = 4; IntPtr job = NewJob();    // Suspended, so that it is in the job before it can start anything
+    if (!CreateProcessW(null, new StringBuilder(cmd), IntPtr.Zero, IntPtr.Zero, false, SUSPENDED, IntPtr.Zero, dir, ref si, out pi)) result = "could not start, error " + Marshal.GetLastWin32Error();
     else {
+      AssignProcessToJobObject(job, pi.process); ResumeThread(pi.thread);
       if (WaitForSingleObject(pi.process, ms) != 0) { TerminateProcess(pi.process, 99); WaitForSingleObject(pi.process, 3000); result = "stopped after " + ms / 1000 + " seconds"; }
       else { GetExitCodeProcess(pi.process, out uint code); if (code != 0) result = "exit code " + code; }
       CloseHandle(pi.process); CloseHandle(pi.thread);
     }
-    CloseDesktop(desktop); return result;
+    CloseHandle(job); CloseDesktop(desktop); return result;
   }
   public static string[] RunAll(string[] cmds, string dir, uint ms) {
     var tasks = new List<Task<string>>();
