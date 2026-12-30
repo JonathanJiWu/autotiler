@@ -25,12 +25,21 @@ SlowApp() {
 RealMove() {
     a := AppWindow("A"), b := AppWindow("B"), c := AppWindow("C")
     Within(() => At(a) = THIRD1 && At(c) = THIRD3, 3000), Sleep(300)
+    released := ""    ; where the window is when it is let go
+    watch := CallbackCreate((hook, event, hwnd, object, *) => (object = 0 && hwnd = a) ? released := OuterRect(a) : 0, "F", 7)
+    hook := DllCall("SetWinEventHook", "UInt", 0xB, "UInt", 0xB, "Ptr", 0, "Ptr", watch, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
     Fake.pointer := {x: 2200, y: 700}
-    PostMessage(0x112, 0xF010, 0,, a)    ; Alt+Space, Move
-    Expect(Within(() => dragged != 0) < 9999, true, "the tiler hears that a move has begun")
-    Sleep(50)
-    DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x27, "Ptr", 0), Sleep(50)    ; right arrow
-    DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x0D, "Ptr", 0)               ; Enter
+    Loop 6 {    ; On an invisible desktop, the arrow key does not always move the window
+        released := "", before := OuterRect(a)
+        PostMessage(0x112, 0xF010, 0,, a)    ; Alt+Space, Move
+        Expect(Within(() => dragged != 0) < 9999, true, "the tiler hears that a move has begun")
+        Sleep(50)
+        DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x27, "Ptr", 0), Sleep(50)    ; right arrow
+        DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x0D, "Ptr", 0)               ; Enter
+        Within(() => released != "", 3000)
+    } until (released != "" && released != before)
+    DllCall("UnhookWinEvent", "Ptr", hook)
+    Expect(released != "" && released != before, true, "the window has moved")
     Expect(Within(() => At(c) = THIRD1 && At(a) = THIRD3) < 9999, true, At(a) At(b) At(c))
     Fake.pointer := {x: 0, y: 0}
 }
@@ -39,8 +48,11 @@ NotSnappedAnyMore() {
     Sys.DefineProp("IsSnapped", {Call: RealIsSnapped})
     a := AppWindow("A"), b := AppWindow("B")
     Within(() => At(a) = LEFT && At(b) = RIGHT)
-    WinMove(300, 200, 600, 500, a), PostMessage(0xA3, 12, (202 << 16) | 500,, a)    ; a double-click on its top edge snaps it to the full height
-    Expect(Within(() => DllCall("IsWindowArranged", "Ptr", a), 1000) < 9999, true, "it is snapped")
+    Critical("On")    ; The tiler is so quick that the test would not see it otherwise
+    WinMove(300, 200, 600, 500, a), SendMessage(0xA3, 12, (202 << 16) | 500,, a)    ; a double-click on its top edge snaps it to the full height
+    snapped := DllCall("IsWindowArranged", "Ptr", a)
+    Critical("Off")
+    Expect(snapped, 1, "it is snapped")
     Expect(Within(() => At(a) = LEFT && !DllCall("IsWindowArranged", "Ptr", a)) < 9999, true, At(a) " snapped: " DllCall("IsWindowArranged", "Ptr", a))
     Sys.DefineProp("IsSnapped", {Call: (this, hwnd) => Fake.snapped})
 }
