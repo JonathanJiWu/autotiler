@@ -293,3 +293,20 @@ Visit(index) {
 }
 
 DeskOf(hwnd) => Fake.desk[hwnd]
+
+; Five windows, A to E: as many as fit on one desktop
+Five() {
+    list := []
+    for title in ["A", "B", "C", "D", "E"] {
+        list.Push(Open(title))
+        Settle()
+    }
+    return list
+}
+
+; A full-screen program in front, on the big screen
+Game() {
+    hwnd := Win("Game", "-Resize -Caption", "x0 y0 w2560 h1440 NA")
+    Fake.active := hwnd
+    return hwnd
+}
