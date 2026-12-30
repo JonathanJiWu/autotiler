@@ -25,6 +25,7 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 | You drag a window onto another one | They swap |
 | You move a window to the other screen, by mouse or Win+Shift+Arrow | It joins that screen, or swaps if that screen is full |
 | You snap a window with Win+Left or Win+Right | It swaps with the first or last window |
+| You drag a browser tab out into a window of its own | It joins the screen you drop it on |
 | You resize a window by hand | Its neighbors take up the difference until a window joins or leaves |
 | You maximize a window | It covers the screen and keeps its place. Restoring it puts it back |
 | An app cannot shrink to its share | It gets the size it needs and its neighbors share the rest |
@@ -32,9 +33,11 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 | Ctrl+Win+T | Takes the active window out of the grid and keeps it on top, or puts it back |
 | Ctrl+Win+P | Pauses. Resuming tidies up whatever changed meanwhile |
 | A screen sleeps or is unplugged | Its windows are left alone and return to their places when it comes back |
-| The tiler starts or is reloaded | Open windows are adopted where they are, in the order they are in |
+| The tiler starts or is reloaded | Open windows are adopted where they are, in the order they are in. If there are more than five, the extra ones go to the next desktop without you |
+| A game fills one screen while you use the other | New windows go to the screen without the game. Nothing covers the game or takes you to another desktop |
+| An app keeps moving itself or refuses its size | After five corrections it is left as it is, until the layout changes or you press Ctrl+Win+R |
 
-Left alone: games, full-screen programs, always-on-top windows such as picture-in-picture, dialogs, windows that cannot be resized, and anything pinned to all desktops.
+Left alone: games (from Windows' own list of games, a Steam folder, or a known game engine), full-screen programs, always-on-top windows such as picture-in-picture, dialogs, windows that cannot be resized, and anything pinned to all desktops.
 
 App shortcuts go to the app's window on any desktop, or start the app without administrator rights. Win+B starts the Steam copy of Blender.
 
