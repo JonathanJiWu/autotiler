@@ -39,7 +39,7 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 
 Left alone: games (from Windows' own list of games, a Steam folder, or a known game engine), full-screen programs, always-on-top windows such as picture-in-picture, dialogs, windows that cannot be resized, and anything pinned to all desktops.
 
-App shortcuts go to the app's window on any desktop, or start the app without administrator rights. Win+B starts the Steam copy of Blender.
+App shortcuts go to the app's window on any desktop, or start the app without administrator rights. They are kept in `shortcuts.txt`; see "Adding shortcuts".
 
 A small on-screen message in the theme's colors replaces the tooltip. The tray icon shows whether tiling is paused, and its menu lists the shortcuts.
 
@@ -72,6 +72,15 @@ A small on-screen message in the theme's colors replaces the tooltip. The tray i
 
 - New shortcuts for moving windows from tile to tile. Windows' own Win+Arrow and Win+Shift+Arrow do this with the dynamic layout.
 - Restricting who can edit the script. It runs as administrator, but any program on this PC can change it.
+
+## Adding shortcuts
+
+Added on 2026-12-30 at the user's request for "an easy way to add new shortcuts".
+
+- **Ctrl+Win+A** in any app opens a small window with that app chosen. Press the keys, then Enter. Any other app can be picked by its Start menu name, and "Something else" takes a file, folder or web address. The tray icon opens the same window.
+- **`shortcuts.txt`** next to the script holds them, one per line: `Win+S = C:\...\Spotify.exe | Spotify`. Changes made by hand work within a few seconds of saving. If the file is deleted, the four original shortcuts come back.
+- Keys need Win, or two of Ctrl, Alt and Shift, so that typing is never affected. The tiler's own keys, Win+L and Win+Arrow cannot be used. If Windows uses a combination itself, the window says so and lets you replace it.
+- While it waits for your keys, the window takes the whole keyboard. It gives it back as soon as your keys are up, when you go to another window, and after 15 seconds at the latest.
 
 ## Decisions made while building
 

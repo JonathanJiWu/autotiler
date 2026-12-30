@@ -7,12 +7,12 @@
  *   Both full                the next window goes to the next virtual desktop
  * The layout adjusts itself when a window opens, closes, or is minimized, moved or resized.
  *
- * Shortcuts (the tray menu lists them too)
+ * Shortcuts (press Ctrl+Win+A to see them all)
  *   Ctrl+Win+P    Pause or resume tiling
  *   Ctrl+Win+R    Put every window on this desktop back in the grid, with equal sizes
  *   Ctrl+Win+T    Take the active window out of the grid and keep it on top, or put it back
+ *   Ctrl+Win+A    See, add and remove shortcuts. Those for apps are kept in shortcuts.txt, next to this file
  *   Win+F1..F9    Go to virtual desktop 1..9
- *   Win+F, Win+Enter, Win+B, Win+C    Firefox, Terminal, Blender, VS Code
  *
  * Windows' own shortcuts move a window to another tile
  *   Win+Left, Win+Right                 First or last tile on its screen
@@ -72,27 +72,16 @@ GAME_FOLDERS := ["\steamapps\common\", "c:\games\"]
 GAME_CLASSES := ["UnrealWindow", "UnityWndClass", "SDL_app", "Valve001"]
 NOT_GAMES := ["blender.exe"]
 
-; Apps with a shortcut. exe is the program that owns the app's window; run is what starts it.
-APPS := [
-    {key: "#f", label: "Win+F", name: "Firefox", exe: "firefox.exe", run: "firefox.exe"},
-    {key: "#Enter", label: "Win+Enter", name: "Terminal", exe: "WindowsTerminal.exe", run: "wt.exe"},
-    {key: "#b", label: "Win+B", name: "Blender", exe: "blender.exe"
-        , run: "C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"},
-    {key: "#c", label: "Win+C", name: "VS Code", exe: "Code.exe"
-        , run: EnvGet("LOCALAPPDATA") "\Programs\Microsoft VS Code\Code.exe"}
-]
-
-; All shortcuts. The tray menu shows this list. ^ is Ctrl, # is Win; $ stops Win+F1 from opening Windows' help.
+; The tiler's own shortcuts. Those for apps are in shortcuts.txt; press Ctrl+Win+A to add one. ^ is Ctrl, # is Win, and $
+; stops Win+F1 from opening Windows' help.
 SHORTCUTS := [
     {key: "^#p", label: "Ctrl+Win+P", does: "Pause or resume tiling", run: TogglePause},
     {key: "^#r", label: "Ctrl+Win+R", does: "Put every window on this desktop back in the grid", run: Retile},
-    {key: "^#t", label: "Ctrl+Win+T", does: "Take the active window out of the grid, or put it back", run: ToggleFloat}
+    {key: "^#t", label: "Ctrl+Win+T", does: "Take the active window out of the grid, or put it back", run: ToggleFloat},
+    {key: "^#a", label: "Ctrl+Win+A", does: "See, add and remove shortcuts", run: (*) => ShortcutWindow.Open(true)}
 ]
 Loop 9 {
     SHORTCUTS.Push({key: "$#F" A_Index, label: "Win+F" A_Index, does: "Go to desktop " A_Index, run: GoToDesktop.Bind(A_Index)})
-}
-for app in APPS {
-    SHORTCUTS.Push({key: app.key, label: app.label, does: "Go to " app.name ", or start it", run: OpenApp.Bind(app)})
 }
 
 ; =========================
@@ -100,7 +89,7 @@ for app in APPS {
 ; =========================
 
 paused := false
-expected := 0    ; {exe, until}: an app that was started with a shortcut, and whose window has not opened yet
+expected := 0    ; {app, until}: an app that was started with a shortcut, and whose window has not opened yet
 
 ; Puts every window on this desktop back in the grid, in the same order and with equal sizes. Extra windows go to the
 ; next desktop, but you stay here.
@@ -263,7 +252,7 @@ IsAppWindow(hwnd) {
 OpenApp(app, *) {
     global expected
 
-    if (hwnd := FindAppWindow(app.exe)) {
+    if (hwnd := FindAppWindow(app)) {
         index := Desktops.Of(hwnd)
         if (index >= 0 && index != Desktops.Current()) {
             SwitchTo(index)
@@ -271,25 +260,25 @@ OpenApp(app, *) {
         } else {
             Sys.Activate(hwnd)
         }
-    } else if (InStr(app.run, "\") && !FileExist(app.run)) {
+    } else if (RegExMatch(app.run, "i)^[a-z]:\\|^\\\\") && !FileExist(app.run)) {
         Notice.Show(app.name " was not found at " app.run)
-    } else if (Sys.Launch(app.run)) {
-        expected := {exe: app.exe, until: A_TickCount + 20000}
+    } else if (Sys.Launch(app.run, app.args)) {
+        expected := {app: app, until: A_TickCount + 20000}
     } else {
         Notice.Show(app.name " could not be started")
     }
 }
 
-; The front window of a program, preferably on this desktop. A window that is always on top, like a picture-in-picture
+; The front window of an app, preferably on this desktop. A window that is always on top, like a picture-in-picture
 ; video, is the last choice.
-FindAppWindow(exe) {
+FindAppWindow(app) {
     static WS_EX_TOPMOST := 0x8
 
     before := DetectHiddenWindows(true)    ; Windows on other desktops count as hidden
     best := 0
     bestScore := 0
-    for hwnd in WinGetList("ahk_exe " exe) {
-        if (!IsAppWindow(hwnd)) {
+    for hwnd in WinGetList() {
+        if (!IsAppWindow(hwnd) || !BelongsTo(hwnd, app)) {
             continue
         }
         here := !IsCloaked(hwnd)
@@ -311,13 +300,274 @@ IsExpected(hwnd) {
     if (!expected || A_TickCount > expected.until) {
         return false
     }
-    try {
-        if (WinGetProcessName(hwnd) = expected.exe) {
-            expected := 0
-            return true
-        }
+    if (BelongsTo(hwnd, expected.app)) {
+        expected := 0
+        return true
     }
     return false
+}
+
+; =========================
+; SHORTCUTS FOR APPS
+; =========================
+
+SHORTCUT_FILE := A_ScriptDir "\shortcuts.txt"
+FIRST_SHORTCUTS := "
+(
+; Shortcuts of the tiler, one per line:   keys = what to open | name
+; Keys: Win, Ctrl, Alt and Shift joined by +, then one more key.
+; What to open: a program, file, folder or web address. If a program is already open, the shortcut goes to its window.
+; The easy way to add one is Ctrl+Win+A. Changes made here work as soon as the file is saved.
+
+Win+F = firefox.exe | Firefox
+Win+Enter = wt.exe | Terminal
+Win+B = C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe | Blender
+Win+C = %LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe | VS Code
+)"
+
+appShortcuts := []      ; What the file says: {keys, app}. Keys are written the way AutoHotkey does it, like "#f"
+shortcutFileAt := ""    ; When the file was changed last, as far as the tiler knows
+
+; Reads the file and switches its shortcuts on. Writes the file first if there is none.
+LoadShortcuts(announce := false) {
+    global appShortcuts, shortcutFileAt
+
+    try {
+        if (!FileExist(SHORTCUT_FILE)) {
+            FileAppend(StrReplace(FIRST_SHORTCUTS, "`n", "`r`n") "`r`n", SHORTCUT_FILE, "UTF-8")
+        }
+        changedAt := FileGetTime(SHORTCUT_FILE)
+        wanted := ReadShortcuts(FileRead(SHORTCUT_FILE, "UTF-8"), &mistakes)
+        shortcutFileAt := changedAt
+    } catch {
+        return    ; Another program is using the file just now. The next look at it will do
+    }
+    for shortcut in appShortcuts {
+        if (!FindShortcut(wanted, shortcut.keys)) {
+            Sys.Unbind(shortcut.keys)
+        }
+    }
+    for shortcut in wanted {
+        try {
+            Sys.Bind(shortcut.keys, OpenApp.Bind(shortcut.app))
+        }
+    }
+    appShortcuts := wanted
+    ShortcutWindow.ShowList()
+
+    if (mistakes != "") {
+        Notice.Show("shortcuts.txt: " (InStr(mistakes, ",") ? "lines " mistakes " do not work" : "line " mistakes " does not work"))
+    } else if (announce) {
+        Notice.Show("Shortcuts updated")
+    }
+}
+
+; Notices when the file has been changed by hand. A file that changed this very second may not be complete yet.
+CheckShortcutFile() {
+    changedAt := FileExist(SHORTCUT_FILE) ? FileGetTime(SHORTCUT_FILE) : ""
+    if (changedAt != shortcutFileAt && (changedAt = "" || DateDiff(A_Now, changedAt, "Seconds") >= 1)) {
+        LoadShortcuts(true)
+    }
+}
+
+; The shortcuts in a text. Mistakes gets the numbers of the lines that make no sense. The last line for the same keys wins.
+ReadShortcuts(text, &mistakes) {
+    list := []
+    mistakes := ""
+    Loop Parse, text, "`n", "`r" {
+        line := Trim(A_LoopField)
+        if (line = "" || SubStr(line, 1, 1) = ";") {
+            continue
+        }
+        shortcut := ReadShortcut(line)
+        if (!shortcut || KeysProblem(shortcut.keys) != "") {
+            mistakes .= (mistakes = "" ? "" : ", ") A_Index
+        } else if (at := FindShortcut(list, shortcut.keys)) {
+            list[at] := shortcut
+        } else {
+            list.Push(shortcut)
+        }
+    }
+    return list
+}
+
+; "Win+F = firefox.exe | Firefox" -> {keys, app}, or 0
+ReadShortcut(line) {
+    if (RegExMatch(line, "^((?:\+\s*=|[^=])+?)\s*=\s*([^|]+?)\s*(?:\|\s*(.*?)\s*)?$", &part) && (keys := ToHotkey(part[1])) != "") {
+        return {keys: keys, app: AppFrom(part[2], part[3])}
+    }
+    return 0
+}
+
+FindShortcut(list, keys) {
+    for i, shortcut in list {
+        if (shortcut.keys = keys) {
+            return i
+        }
+    }
+    return 0
+}
+
+AddShortcut(keys, what, name) => ChangeShortcutFile(keys, KeysLabel(keys) " = " what " | " name)
+RemoveShortcut(keys) => ChangeShortcutFile(keys, "")
+
+; Replaces the line for these keys, adds one if there is none, or takes it out if the new line is empty. Everything else
+; in the file stays as it is.
+ChangeShortcutFile(keys, line) {
+    text := ""
+    Loop Parse, RTrim(FileRead(SHORTCUT_FILE, "UTF-8"), "`r`n"), "`n", "`r" {
+        old := ReadShortcut(Trim(A_LoopField))
+        if (!old || old.keys != keys) {
+            text .= A_LoopField "`r`n"
+        } else if (line != "") {
+            text .= line "`r`n"
+            line := ""
+        }
+    }
+    if (line != "") {
+        text .= line "`r`n"
+    }
+    file := FileOpen(SHORTCUT_FILE, "w", "UTF-8")
+    file.Write(text)
+    file.Close()
+    LoadShortcuts()
+}
+
+; What to open, taken apart: {name, run, args, exe, id}. The program file (exe) or the id of a Store app says which
+; windows belong to it. Files, folders and web addresses have neither.
+AppFrom(what, name := "") {
+    what := ExpandVariables(Trim(what))
+    args := ""
+    if (RegExMatch(what, '^"([^"]+)"\s*(.*)$', &part) || RegExMatch(what, "i)^(.+?\.exe)\s+(.+)$", &part)) {
+        what := part[1]
+        args := part[2]
+    }
+    exe := ""
+    id := ""
+    if (RegExMatch(what, "i)^shell:AppsFolder\\(.+!.+)$", &store)) {
+        id := store[1]
+    } else if (RegExMatch(what, "i)([^\\/]+\.exe)$", &file)) {
+        exe := file[1] = "wt.exe" ? "WindowsTerminal.exe" : file[1]    ; wt.exe only starts the Terminal
+    }
+    return {name: name != "" ? name : NameOf(what), run: what, args: args, exe: exe, id: id}
+}
+
+; A name for something that is listed without one
+NameOf(what) {
+    if (RegExMatch(what, "i)^\w+://([^/]+)", &site)) {
+        return site[1]
+    }
+    SplitPath(RTrim(what, "\"),,,, &name)
+    return ProgramName(what) || StrTitle(name)
+}
+
+; What a program calls itself, for example "Firefox", or "" if it does not say
+ProgramName(path) {
+    size := DllCall("version\GetFileVersionInfoSizeW", "Str", path, "UInt*", 0, "UInt")
+    info := Buffer(Max(size, 1))
+    if (size && DllCall("version\GetFileVersionInfoW", "Str", path, "UInt", 0, "UInt", size, "Ptr", info)
+        && DllCall("version\VerQueryValueW", "Ptr", info, "Str", "\VarFileInfo\Translation", "Ptr*", &language := 0, "UInt*", 0)) {
+        entry := Format("\StringFileInfo\{:04X}{:04X}\FileDescription", NumGet(language, 0, "UShort"), NumGet(language, 2, "UShort"))
+        if (DllCall("version\VerQueryValueW", "Ptr", info, "Str", entry, "Ptr*", &text := 0, "UInt*", 0)) {
+            return Trim(StrGet(text))
+        }
+    }
+    return ""
+}
+
+; %WinDir% -> C:\Windows
+ExpandVariables(text) {
+    size := DllCall("ExpandEnvironmentStringsW", "Str", text, "Ptr", 0, "UInt", 0, "UInt")
+    expanded := Buffer(size * 2)
+    DllCall("ExpandEnvironmentStringsW", "Str", text, "Ptr", expanded, "UInt", size)
+    return StrGet(expanded)
+}
+
+; Does this window belong to an app?
+BelongsTo(hwnd, app) {
+    try {
+        return (app.exe != "" && WinGetProcessName(hwnd) = app.exe) || (app.id != "" && Sys.AppIdOf(hwnd) = app.id)
+    }
+    return false
+}
+
+; =========================
+; NAMES OF KEYS
+; =========================
+
+; "Win+Shift+S" -> "+#s", the way AutoHotkey writes it, or "" if that makes no sense
+ToHotkey(name) {
+    static SYMBOLS := Map("ctrl", "^", "alt", "!", "shift", "+", "win", "#")
+
+    parts := StrSplit(name, "+", " `t")
+    key := parts.Length ? parts.Pop() : ""
+    held := ""
+    for part in parts {
+        symbol := SYMBOLS.Get(StrLower(part), "")
+        if (symbol = "" || InStr(held, symbol)) {
+            return ""
+        }
+        held .= symbol
+    }
+    if (key = "" || !(GetKeyVK(key) || GetKeySC(key))) {
+        return ""
+    }
+    return InOrder(held) GetKeyName(key)
+}
+
+; "+#s" -> "Win+Shift+S"
+KeysLabel(keys) {
+    RegExMatch(keys, "^([$^!+#]*)(.+)$", &part)
+    label := ""
+    for modifier in [["^", "Ctrl"], ["#", "Win"], ["!", "Alt"], ["+", "Shift"]] {
+        if (InStr(part[1], modifier[1])) {
+            label .= modifier[2] "+"
+        }
+    }
+    return label (StrLen(part[2]) = 1 ? StrUpper(part[2]) : part[2])
+}
+
+; Modifiers always in the same order, so that equal keys are written equally
+InOrder(held) {
+    ordered := ""
+    for symbol in ["^", "!", "+", "#"] {
+        if (InStr(held, symbol)) {
+            ordered .= symbol
+        }
+    }
+    return ordered
+}
+
+; Why these keys cannot be used for an app, or ""
+KeysProblem(keys) {
+    RegExMatch(keys, "^([$^!+#]*)(.+)$", &part)
+    if (!InStr(part[1], "#") && StrLen(part[1]) < 2) {
+        return "Hold the Win key too, or two of Ctrl, Alt and Shift."    ; Otherwise it would get in the way of typing
+    }
+    for shortcut in SHORTCUTS {
+        if (LTrim(shortcut.key, "$") = keys) {
+            return shortcut.label " belongs to the tiler: " shortcut.does "."
+        }
+    }
+    if (keys = "#l") {
+        return "Windows always uses Win+L to lock the PC."
+    }
+    if (RegExMatch(keys, "^\+?#(Left|Right|Up|Down)$")) {
+        return KeysLabel(keys) " moves windows from tile to tile."
+    }
+    return ""
+}
+
+; What Windows itself uses these keys for, or "". They can be used for an app all the same.
+WindowsUse(keys) {
+    static USES := Map("#a", "quick settings", "#d", "showing the desktop", "#e", "File Explorer", "#g", "the Game Bar"
+        , "#h", "voice typing", "#i", "Settings", "#k", "casting", "#m", "minimizing everything", "#n", "notifications"
+        , "#p", "choosing a screen", "#q", "Search", "#r", "Run", "#s", "Search", "#t", "the taskbar", "#u", "accessibility"
+        , "#v", "the clipboard history", "#w", "widgets", "#x", "its power menu", "#z", "snap layouts", "#Tab", "Task View"
+        , "#Space", "the input language", "#.", "emoji", "#;", "emoji", "+#s", "screenshots", "#PrintScreen", "screenshots"
+        , "^#d", "a new desktop", "^#F4", "closing a desktop", "^#q", "Quick Assist", "^#c", "color filters")
+
+    return RegExMatch(keys, "^#\d$") ? "the apps on the taskbar" : USES.Get(keys, "")
 }
 
 ; =========================
@@ -1493,15 +1743,78 @@ class Sys {
 
     ; Starts a program the way a double-click does. Windows Explorer does it, so that the program does not inherit the
     ; tiler's administrator rights.
-    static Launch(file) {
+    static Launch(file, arguments := "") {
         static VT_UI4 := 0x13, SWC_DESKTOP := 8, ASFW_ANY := 0xFFFFFFFF
 
         DllCall("AllowSetForegroundWindow", "UInt", ASFW_ANY)
         try {
-            ComObject("Shell.Application").Windows.Item(ComValue(VT_UI4, SWC_DESKTOP)).Document.Application.ShellExecute(file)
+            ComObject("Shell.Application").Windows.Item(ComValue(VT_UI4, SWC_DESKTOP)).Document.Application.ShellExecute(file, arguments)
             return true
         }
         return false
+    }
+
+    ; Switches a shortcut on or off. With $ it comes before Windows' own use of the same keys.
+    static Bind(keys, action) => Hotkey("$" keys, action, "On")
+    static Unbind(keys) => Hotkey("$" keys, "Off")
+
+    static IsHoldingKeys() {
+        for key in ["LCtrl", "RCtrl", "LAlt", "RAlt", "LShift", "RShift", "LWin", "RWin"] {
+            if (GetKeyState(key) || GetKeyState(key, "P")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    ; Gives every key to these functions instead of to Windows, until it is stopped or 15 seconds are over
+    static ListenToKeys(down, up, ended) {
+        listener := InputHook("L0 T15")
+        listener.KeyOpt("{All}", "+N +S")
+        listener.OnKeyDown := down
+        listener.OnKeyUp := up
+        listener.OnEnd := ended
+        listener.Start()
+        return listener
+    }
+
+    ; The apps of the Start menu: [{name, run}], without uninstallers, manuals and web pages
+    static InstalledApps() {
+        apps := []
+        try {
+            for item in ComObject("Shell.Application").NameSpace("shell:AppsFolder").Items {
+                target := item.ExtendedProperty("System.Link.TargetParsingPath")
+                if (item.Name = "" || RegExMatch(item.Name, "i)^uninstall") || RegExMatch(target, "i)\.(chm|html?|txt|pdf|url)$|^https?:")) {
+                    continue
+                }
+                run := "shell:AppsFolder\" item.Path
+                if (item.Path = "Microsoft.Windows.Explorer") {
+                    run := "explorer.exe"
+                } else if (!InStr(item.Path, "!") && (RegExMatch(target, "i)^\w+://") || (RegExMatch(target, "i)\.exe$") && FileExist(target)))) {
+                    run := target
+                }
+                apps.Push({name: item.Name, run: run})
+            }
+        }
+        return apps
+    }
+
+    ; The id of the Store app that a window belongs to, or ""
+    static AppIdOf(hwnd) {
+        static PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
+
+        ; The frame of a Store app belongs to Windows. The app itself is inside
+        inner := WinGetClass(hwnd) = "ApplicationFrameWindow"
+            ? DllCall("FindWindowExW", "Ptr", hwnd, "Ptr", 0, "Str", "Windows.UI.Core.CoreWindow", "Ptr", 0, "Ptr") : 0
+        process := DllCall("OpenProcess", "UInt", PROCESS_QUERY_LIMITED_INFORMATION, "Int", 0, "UInt", WinGetPID(inner || hwnd), "Ptr")
+        if (!process) {
+            return ""
+        }
+        length := 260
+        id := Buffer(length * 2, 0)
+        failed := DllCall("GetApplicationUserModelId", "Ptr", process, "UInt*", &length, "Ptr", id)
+        DllCall("CloseHandle", "Ptr", process)
+        return failed ? "" : StrGet(id)
     }
 
     static Cursor(&x, &y) {
@@ -1595,6 +1908,335 @@ class Notice {
     }
 }
 
+; The window to see, add and remove shortcuts
+class ShortcutWindow {
+    static window := 0, list := 0, choice := 0, keysField := 0, addButton := 0, message := 0
+    static apps := []       ; What can be chosen: {name, run}
+    static keys := ""       ; The keys you have pressed, like "#s"
+    static held := ""       ; The ones of Ctrl, Alt, Shift and Win that are down
+    static listener := 0    ; Takes every key while you press yours
+
+    ; For the active app, or without one chosen. Not while you are in a full-screen program.
+    static Open(forActive := false) {
+        if (Quiet()) {
+            return
+        }
+        active := Sys.Active()
+        if (this.window && active = this.window.Hwnd) {    ; It is open already
+            this.Listen()
+            return
+        }
+        this.Close()
+        chosen := this.Offer(forActive && active ? AppOfWindow(active) : 0)
+        this.Build()
+        this.ShowList()
+        this.Place()
+        if (chosen) {
+            this.choice.Choose(chosen)
+            this.Listen()
+        } else {
+            this.choice.Focus()
+            this.Say("Choose what to open. Then click on Keys and press the ones you want.")
+        }
+    }
+
+    static Close() {
+        window := this.window
+        this.window := 0    ; First of all: from now on nothing can start listening again, and the keyboard is yours
+        this.StopListening()
+        if (window) {
+            window.Destroy()
+        }
+    }
+
+    ; Fills the choice with the apps of the Start menu by name, and with the given one if it is not among them. Returns the
+    ; number of the given one.
+    static Offer(current) {
+        this.apps := []
+        mine := 0
+        for app in Sys.InstalledApps() {
+            this.Insert(app)
+            if (current && !mine && IsSameApp(app.run, current.run)) {
+                mine := app
+            }
+        }
+        if (current && !mine) {
+            this.Insert(mine := current)
+        }
+        for i, app in this.apps {
+            if (app = mine) {
+                return i
+            }
+        }
+        return 0
+    }
+
+    static Insert(app) {
+        at := 1
+        while (at <= this.apps.Length && StrCompare(this.apps[at].name, app.name) <= 0) {
+            at += 1
+        }
+        this.apps.InsertAt(at, app)
+    }
+
+    static Build() {
+        static COLOR_WINDOW := 5, COLOR_WINDOWTEXT := 8, COLOR_HIGHLIGHT := 13, COLOR_HIGHLIGHTTEXT := 14
+        static WM_ACTIVATE := 0x6, SS_CENTERIMAGE := 0x200
+        static watching := false
+
+        if (!watching) {
+            OnMessage(WM_ACTIVATE, ObjBindMethod(this, "Activated"))
+            watching := true
+        }
+        window := this.window := Gui("-Caption +AlwaysOnTop", "Shortcuts")
+        window.OnEvent("Escape", (*) => this.Close())
+        window.OnEvent("Close", (*) => this.Close())
+        window.BackColor := SysColor(COLOR_WINDOW)
+        window.SetFont("s11 c" SysColor(COLOR_HIGHLIGHTTEXT), "Segoe UI")
+        bar := "h36 +" SS_CENTERIMAGE " Background" SysColor(COLOR_HIGHLIGHT)
+        window.AddText("x0 y0 w16 " bar)
+        window.AddText("x16 y0 w444 " bar, "Shortcuts").OnEvent("Click", (*) => this.Drag())
+        window.AddText("x460 y0 w40 Center " bar, Chr(0x2715)).OnEvent("Click", (*) => this.Close())
+
+        window.SetFont("s10 c" SysColor(COLOR_WINDOWTEXT))
+        this.list := window.AddListView("x16 y50 w468 r7 -Multi", ["Keys", "What it opens"])
+        this.list.ModifyCol(1, 140)
+        this.list.ModifyCol(2, 300)
+        window.AddButton("x16 y+8 w120", "Edit as text").OnEvent("Click", (*) => (Sys.Launch(SHORTCUT_FILE), this.Close()))
+        window.AddButton("x364 yp w120", "Remove").OnEvent("Click", (*) => this.Remove())
+
+        window.SetFont("Bold")
+        window.AddText("x16 y+20", "Add a shortcut")
+        window.SetFont("Norm")
+        window.AddText("x16 y+12 w44", "Open")
+        names := []
+        for app in this.apps {
+            names.Push(app.name)
+        }
+        this.choice := window.AddDropDownList("x64 yp-3 w290 r16", names)
+        window.AddButton("x364 yp-1 w120", "Something else").OnEvent("Click", (*) => this.SomethingElse())
+        window.AddText("x16 y+14 w44", "Keys")
+        this.keysField := window.AddEdit("x64 yp-3 w290 ReadOnly Center")
+        this.keysField.OnEvent("Focus", (*) => this.KeysFieldFocused())
+        this.addButton := window.AddButton("x364 yp-1 w120 Default Disabled", "Add")
+        this.addButton.OnEvent("Click", (*) => this.Add())
+        this.message := window.AddText("x16 y+12 w468 h40")
+
+        window.SetFont("s9")
+        window.AddText("x16 y+10 w468", "Always there:`n" ShortcutText())
+        window.MarginY := 16
+    }
+
+    ; In the middle of the screen the pointer is on
+    static Place() {
+        this.window.Show("Hide w500")
+        this.window.GetPos(,, &w, &h)
+        Sys.Cursor(&x, &y)
+        screen := ScreenAt(GetScreens(), x, y)
+        if (screen) {
+            this.window.Show(Format("x{} y{}", screen.x + (screen.w - w) // 2, screen.y + (screen.h - h) // 2))
+        } else {
+            this.window.Show()
+        }
+    }
+
+    static Drag() {
+        static WM_NCLBUTTONDOWN := 0xA1, HTCAPTION := 2
+
+        PostMessage(WM_NCLBUTTONDOWN, HTCAPTION, 0,, this.window)
+    }
+
+    static ShowList() {
+        if (this.window) {
+            this.list.Delete()
+            for shortcut in appShortcuts {
+                this.list.Add("", KeysLabel(shortcut.keys), shortcut.app.name)
+            }
+        }
+    }
+
+    static Say(text) {
+        this.message.Text := text
+    }
+
+    ; Windows reports this a moment late. By then you may have gone on
+    static KeysFieldFocused() {
+        if (this.window && WinActive(this.window) && this.window.FocusedCtrl = this.keysField) {
+            this.Listen()
+        }
+    }
+
+    ; Takes the next keys you press, even those that Windows uses itself. Starts only when Ctrl, Alt, Shift and Win are up:
+    ; if one that Windows has seen going down were taken on its way up, Windows would go on as if it were held.
+    static Listen() {
+        static again := ObjBindMethod(this, "Listen")
+
+        if (this.listener || !this.window) {
+            return
+        }
+        if (Sys.IsHoldingKeys()) {
+            SetTimer(again, -30)
+            return
+        }
+        this.keys := ""
+        this.held := ""
+        this.addButton.Enabled := false
+        this.listener := Sys.ListenToKeys(ObjBindMethod(this, "KeyDown"), ObjBindMethod(this, "KeyUp"), ObjBindMethod(this, "Ended"))
+        this.keysField.Value := "..."
+        this.keysField.Focus()
+        this.Say("Press the keys you want" (this.choice.Value ? " for " this.choice.Text : "") ", for example Win+S.")
+    }
+
+    ; The time is up. An earlier one that ends late does not count.
+    static Ended(listener) {
+        if (listener = this.listener) {
+            this.StopListening()
+        }
+    }
+
+    static StopListening() {
+        if (this.listener) {
+            listener := this.listener
+            this.listener := 0
+            listener.Stop()
+            if (this.window && this.keys = "") {
+                this.keysField.Value := ""
+                this.Say("Click on Keys, then press the ones you want.")
+            }
+        }
+    }
+
+    ; Another window has become active: the keyboard belongs to that one
+    static Activated(wParam, lParam, msg, hwnd) {
+        if (this.window && hwnd = this.window.Hwnd && !(wParam & 0xFFFF)) {
+            this.StopListening()
+        }
+    }
+
+    static Modifier(vk) {
+        static SYMBOLS := Map(0x10, "+", 0xA0, "+", 0xA1, "+", 0x11, "^", 0xA2, "^", 0xA3, "^", 0x12, "!", 0xA4, "!", 0xA5, "!"
+            , 0x5B, "#", 0x5C, "#")
+
+        return SYMBOLS.Get(vk, "")
+    }
+
+    static KeyUp(hook, vk, sc) {
+        if (this.listener && (symbol := this.Modifier(vk)) != "") {
+            this.held := StrReplace(this.held, symbol)
+            if (this.held = "" && this.keys != "") {
+                this.StopListening()    ; You have pressed your keys, and Windows has not missed any of them going up
+                this.addButton.Focus()  ; So that Enter adds it
+            }
+        }
+    }
+
+    static KeyDown(hook, vk, sc) {
+        if (!this.listener) {
+            return
+        }
+        if ((symbol := this.Modifier(vk)) != "") {
+            this.held .= InStr(this.held, symbol) ? "" : symbol
+            this.keysField.Value := KeysLabel(InOrder(this.held) "...")
+            return
+        }
+        name := GetKeyName(sc ? Format("vk{:x}sc{:x}", vk, sc) : Format("vk{:x}", vk))
+        if (this.held = "" && name = "Escape") {
+            this.Close()
+            return
+        }
+        if (this.held = "" && name = "Tab") {
+            this.StopListening()
+            this.choice.Focus()
+            return
+        }
+
+        keys := InOrder(this.held) name
+        this.keysField.Value := KeysLabel(keys)
+        problem := KeysProblem(keys)
+        this.keys := problem = "" ? keys : ""    ; After a problem it goes on listening, so you can try others at once
+        this.addButton.Enabled := problem = ""
+        if (problem != "") {
+            this.Say(problem)
+            return
+        }
+        if (at := FindShortcut(appShortcuts, keys)) {
+            this.Say(KeysLabel(keys) " goes to " appShortcuts[at].app.name " now. Add replaces that.")
+        } else if ((use := WindowsUse(keys)) != "") {
+            this.Say("Windows uses " KeysLabel(keys) " for " use ". Add replaces that.")
+        } else {
+            this.Say(KeysLabel(keys) " is free.")
+        }
+    }
+
+    static Add() {
+        this.StopListening()
+        if (this.keys = "") {
+            return
+        }
+        if (!this.choice.Value) {
+            this.Say("Choose what to open first.")
+            return
+        }
+        label := KeysLabel(this.keys)
+        chosen := this.apps[this.choice.Value]
+        AddShortcut(this.keys, chosen.run, chosen.name)
+        this.keys := ""
+        this.keysField.Value := ""
+        this.choice.Focus()
+        this.addButton.Enabled := false
+        app := AppFrom(chosen.run, chosen.name)
+        this.Say(label " now " (app.exe != "" || app.id != "" ? "goes to " : "opens ") app.name ".")
+    }
+
+    static Remove() {
+        row := this.list.GetNext()
+        if (!row) {
+            this.Say("Click on the shortcut in the list that you want to remove.")
+            return
+        }
+        keys := appShortcuts[row].keys
+        RemoveShortcut(keys)
+        this.Say(KeysLabel(keys) " is free again.")
+    }
+
+    static SomethingElse() {
+        this.StopListening()
+        this.window.Opt("+OwnDialogs")    ; The question appears in front of this window
+        answer := InputBox("A program, file, folder or web address.`n`nIn File Explorer, Ctrl+Shift+C copies the path of what is selected."
+            , "Open something else", "w460 h150")
+        what := Trim(answer.Value)
+        if (answer.Result = "OK" && what != "" && this.window) {
+            this.apps.Push({name: AppFrom(what).name, run: what})
+            this.choice.Add([this.apps[this.apps.Length].name])
+            this.choice.Choose(this.apps.Length)
+            this.Listen()
+        }
+    }
+}
+
+; The app a window belongs to: {name, run}, or 0
+AppOfWindow(hwnd) {
+    if (!IsAppWindow(hwnd)) {
+        return 0
+    }
+    try {
+        id := Sys.AppIdOf(hwnd)
+        path := WinGetProcessPath(hwnd)
+        return {name: NameOf(path), run: id != "" ? "shell:AppsFolder\" id : path}
+    }
+    return 0
+}
+
+; Do two entries open the same app?
+IsSameApp(what, other) {
+    a := AppFrom(what, "-")
+    b := AppFrom(other, "-")
+    if (a.id != "" || a.run = b.run) {
+        return a.id = b.id
+    }
+    return a.exe != "" && a.exe = b.exe && !(InStr(a.run, "\") && InStr(b.run, "\"))    ; explorer.exe and C:\Windows\explorer.exe
+}
+
 ; The icon in the taskbar and its menu
 class Tray {
     static PAUSE := "Pause tiling`tCtrl+Win+P"
@@ -1607,7 +2249,7 @@ class Tray {
         menu.Add(this.PAUSE, TogglePause)
         menu.Add("Re-tile this desktop`tCtrl+Win+R", Retile)
         menu.Add()
-        menu.Add("Shortcuts", (*) => MsgBox(ShortcutText(), "AutoTiler shortcuts"))
+        menu.Add("Shortcuts", (*) => ShortcutWindow.Open())
         menu.Add("Reload", (*) => Reload())
         menu.Add("Exit", (*) => ExitApp())
         menu.Default := "Shortcuts"    ; On a double-click
@@ -1697,6 +2339,7 @@ Main() {
     }
     StartTiling()
     Notice.Show("Tiling is on")
+    LoadShortcuts()
 }
 
 ; Events only make Tidy() run sooner. The timer makes sure that it runs, even if Windows does not report something.
@@ -1716,7 +2359,14 @@ StartTiling() {
     SetTimer(Look, CHECK_EVERY_MS)
 }
 
-Look() => Tidy()
+Look() {
+    static count := 0
+
+    Tidy()
+    if (Mod(++count, 8) = 0) {    ; About every 2 seconds
+        CheckShortcutFile()
+    }
+}
 
 ; A window has opened, closed or become active
 OnShellEvent(code, *) {

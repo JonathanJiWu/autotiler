@@ -42,6 +42,7 @@ Report(line) {
 }
 
 Finish() {
+    try FileDelete(SHORTCUT_FILE)
     Report("done")
     ExitApp()
 }
@@ -139,6 +140,12 @@ class Fake {
     static pointer := {x: 0, y: 0}
     static snapped := false    ; does Windows say the window is snapped to an edge?
     static hung := 0           ; a window whose app has stopped responding
+    static bound := Map()      ; the app shortcuts that are switched on: keys -> what they do
+    static listening := false  ; does the tiler take every key at the moment?
+    static holding := false    ; is Ctrl, Alt, Shift or Win down?
+    static whenStopped := 0    ; what happens at the very moment the keyboard is given back
+    static installed := []     ; the apps in the Start menu: {name, run}
+    static appIds := Map()     ; window -> id of its Store app
     static saidOn := ""        ; the screen of the last message
 
     static Reset() {
@@ -153,6 +160,11 @@ class Fake {
         this.input := false
         this.snapped := false
         this.hung := 0
+        this.listening := false
+        this.holding := false
+        this.whenStopped := 0
+        this.installed := []
+        this.appIds := Map()
     }
 
     static IndexOf(hwnd) {
@@ -201,6 +213,7 @@ Replace(Desktops, {
 
 SetWinDelay(0)
 NEW_WINDOW_DELAY_MS := 20
+SHORTCUT_FILE := A_Temp "\AutoTilerTest_shortcuts_" DllCall("GetCurrentProcessId") ".txt"
 DESKTOP_SETTLE_MS := 0
 SCREENS_SETTLE_MS := 0
 
@@ -335,7 +348,18 @@ Game() {
     return hwnd
 }
 
-Replace(Sys, {Launch: (this, file) => Fake.Do("launch " file)})
+RealInstalledApps := Sys.GetOwnPropDesc("InstalledApps").Call
+RealListenToKeys := Sys.GetOwnPropDesc("ListenToKeys").Call
+
+Replace(Sys, {
+    Launch: (this, file, arguments := "") => Fake.Do("launch " file (arguments = "" ? "" : " with " arguments)),
+    Bind: (this, keys, action) => Fake.bound[keys] := action,
+    Unbind: (this, keys) => Fake.bound.Delete(keys),
+    ListenToKeys: (this, down, up, ended) => (Fake.listening := true, {Stop: (*) => (Fake.listening := false, Fake.whenStopped ? Fake.whenStopped.Call() : 0)}),
+    InstalledApps: (this) => Fake.installed.Clone(),
+    IsHoldingKeys: (this) => Fake.holding,
+    AppIdOf: (this, hwnd) => Fake.appIds.Get(hwnd, "")
+})
 
 ; ---------------------------------------------------------------- the tiler running by itself
 

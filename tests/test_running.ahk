@@ -137,7 +137,7 @@ Icons() {
 
 ShortcutList() {
     list := ShortcutText()
-    for label in ["Ctrl+Win+P", "Ctrl+Win+R", "Ctrl+Win+T", "Win+F1 to Win+F9", "Win+Enter", "Win+B", "Win+C", "Win+Shift+Left"] {
+    for label in ["Ctrl+Win+P", "Ctrl+Win+R", "Ctrl+Win+T", "Ctrl+Win+A", "Win+F1 to Win+F9", "Win+Shift+Left"] {
         StrReplace(list, label,,, &times)
         Expect(times, 1, label)
     }
