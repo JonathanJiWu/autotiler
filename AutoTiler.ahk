@@ -494,7 +494,13 @@ Arrange(desk, screens, windows, adopt := false, elsewhere := false) {
     noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt, covered)
     for screen in screens {
         group := groups[screen.key]
-        if (group.Length && !covered.Has(screen.key)) {
+        if (covered.Has(screen.key)) {
+            for hwnd in group {
+                if (IsFullscreen(hwnd)) {
+                    places[hwnd].target := 0    ; When it is done, it goes back to its tile like any other window
+                }
+            }
+        } else if (group.Length) {
             tiles := TilesFor(desk, screen, group)
             for i, hwnd in group {
                 PutInPlace(hwnd, places[hwnd], tiles[i])
@@ -593,7 +599,7 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
         screen := FindRoom(screens, groups, covered)
         if (screen) {
             Join(hwnd, desk, screen.key, NextOrder(), groups, !adopt)
-        } else {
+        } else if (!IsMaximized(hwnd)) {    ; A maximized window needs no tile until it is restored
             noRoom.Push(hwnd)
         }
     }
@@ -694,12 +700,12 @@ PutInPlace(hwnd, place, tile) {
     if (!rect) {
         return
     }
-    if (!IsSame(place.target, tile)) {
+    if (!IsSame(place.target, tile, 0)) {
         place.target := tile
         place.rest := 0
         place.sent := 0
     }
-    if (IsSame(rect, tile) || (place.rest && IsSame(rect, place.rest))) {
+    if (IsSame(rect, tile, 0) || (place.rest && IsSame(rect, place.rest, 0))) {
         place.rest := rect
         return
     }
@@ -800,6 +806,7 @@ FollowTheUser(desk, screens, groups) {
         return false
     }
     places[hwnd].rest := 0
+    places[hwnd].sent := 0
     return MoveInGrid(hwnd, rect.x + rect.w // 2, rect.y + rect.h // 2, desk, screens, groups)
 }
 
@@ -1345,9 +1352,9 @@ SmallestSize(hwnd) {
     return {w: Max(0, NumGet(info, 24, "Int") - hidden.l - hidden.r), h: Max(0, NumGet(info, 28, "Int") - hidden.t - hidden.b)}
 }
 
-; Are two rectangles the same, give or take a pixel or two of rounding?
-IsSame(a, b) {
-    return a && b && Abs(a.x - b.x) <= 2 && Abs(a.y - b.y) <= 2 && Abs(a.w - b.w) <= 2 && Abs(a.h - b.h) <= 2
+; Are two rectangles the same, give or take a few pixels?
+IsSame(a, b, slack := 2) {
+    return a && b && Abs(a.x - b.x) <= slack && Abs(a.y - b.y) <= slack && Abs(a.w - b.w) <= slack && Abs(a.h - b.h) <= slack
 }
 
 ; Makes positions exact when screens have different scaling

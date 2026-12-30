@@ -10,6 +10,7 @@ Test("a window of the grid in front of a game takes the screen back", GridInFron
 Test("if only the game's screen has room, the new window waits behind the game", BehindTheGame)
 Test("the next desktop's windows make room", NextDesktopInUse)
 Test("if the next desktop is full too, a new one is made", NextDesktopFull)
+Test("a maximized window that comes back to a full desktop stays here until you restore it", MaximizedComesBack)
 Test("a sixth window that opens maximized gets a normal tile over there", SixthMaximized)
 Finish()
 
@@ -101,6 +102,17 @@ NextDesktopFull() {
     Expect(DeskOf(f) " " DeskOf(g), "new3 new3", "desktops")
     Expect(At(f) At(g), LEFT RIGHT)
     Expect(Fake.ids.Length, 3, "number of desktops")
+}
+
+MaximizedComesBack() {
+    a := Open("A"), Settle()
+    WinMaximize(a), Settle(), WinMinimize(a), Settle()
+    Five()
+    WinMaximize(a), Fake.active := a, Settle()
+    Expect(DeskOf(a) " " IsMaximized(a), "one 1", "its desktop, and maximized")
+    Expect(Actions(), "")
+    WinRestore(a), Settle()
+    Expect(DeskOf(a) At(a), "new2" FULL, "once it is restored")
 }
 
 SixthMaximized() {

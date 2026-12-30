@@ -11,12 +11,14 @@ Test("a maximized window dragged to the other screen joins that screen", DragMax
 Test("a window dropped on a snap layout goes where Windows has put it", DropOnSnapLayout)
 Test("a tab torn off onto the portrait screen stays there", TearOffTab)
 Test("Win+Right swaps with the last window", SnapRight)
+Test("snapping again and again does not use up the tiler's patience", SnapOften)
 Test("Win+Shift+Right moves the window to the other screen", OtherScreenByKeyboard)
 Test("a window that jumps to the other screen by itself is put back", NotTheUser)
 Test("a background window that moves while you type is put back", NotTheActiveWindow)
 Test("dragging the edge between two windows resizes both", ResizeRightEdge)
 Test("dragging a window's left edge works as well", ResizeLeftEdge)
 Test("a hand-made split is reset when a window joins", ResizeThenJoin)
+Test("a window that is off by one pixel is put right", OnePixel)
 Test("nobody is squeezed away by a resize", ResizeTooFar)
 Test("an app that moves itself back at once is left alone after a few tries", () => Insists(30))
 Test("an app that moves itself back a little later is left alone too", () => Insists(110))
@@ -98,6 +100,14 @@ SnapRight() {
     Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
 }
 
+SnapOften() {
+    a := Open("A"), Settle()
+    Loop 7 {
+        MoveByKeyboard(a, 1280, 0, 1280, 1440, true)
+    }
+    Expect(At(a), FULL)
+}
+
 OtherScreenByKeyboard() {
     a := Open("A"), b := Open("B"), Settle()
     MoveByKeyboard(a, 2700, 100, 600, 500)
@@ -135,6 +145,12 @@ ResizeThenJoin() {
     Stretch(a, 0, 0, 1600, 1440)
     c := Open("C"), Settle()
     Expect(At(a) At(b) At(c), THIRD1 THIRD2 THIRD3)
+}
+
+OnePixel() {
+    a := Open("A"), b := Open("B"), Settle()
+    WinMove(0, 0, 1281, 1440, a), Settle()
+    Expect(At(a) At(b), LEFT RIGHT)
 }
 
 ResizeTooFar() {

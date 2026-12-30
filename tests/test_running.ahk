@@ -57,6 +57,12 @@ RetileOtherProgram() {
     TogglePause()
 }
 
+; How long this program has kept the processor busy so far, in ms. Unlike the clock, that does not depend on other programs.
+ProcessorTime() {
+    DllCall("GetProcessTimes", "Ptr", DllCall("GetCurrentProcess", "Ptr"), "Int64*", 0, "Int64*", 0, "Int64*", &kernel := 0, "Int64*", &user := 0)
+    return (kernel + user) / 10000
+}
+
 Idle() {
     windows := [AppWindow("A"), AppWindow("B"), AppWindow("C"), AppWindow("D")]
     Expect(Within(() => At(windows[4]) = TALL) < 3000, true, "all are tiled")
@@ -64,17 +70,12 @@ Idle() {
     Moves.Start(windows)
     Sleep(2000)
     Expect(Moves.Most(), 0, "moves in 2 seconds")
-    DllCall("QueryPerformanceFrequency", "Int64*", &frequency := 0)
-    best := 9999
-    Loop 20 {    ; The other tests keep the processor busy, so only the quickest round says what a look costs
-        DllCall("QueryPerformanceCounter", "Int64*", &start := 0)
-        Loop 5 {
-            Tidy()
-        }
-        DllCall("QueryPerformanceCounter", "Int64*", &end := 0)
-        best := Min(best, (end - start) * 1000 / frequency / 5)
+    before := ProcessorTime()
+    Loop 200 {
+        Tidy()
     }
-    Expect(best < 2, true, Format("one look takes {:.2f} ms", best))
+    look := (ProcessorTime() - before) / 200
+    Expect(look < 2, true, Format("one look takes {:.2f} ms of processor time", look))
 }
 
 ErrorIsLogged() {

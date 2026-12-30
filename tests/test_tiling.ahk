@@ -12,6 +12,7 @@ Test("an app that opens maximized gets a normal tile", OpensMaximized)
 Test("a window you maximize stays maximized and keeps its place", MaximizeLater)
 Test("closing a neighbor of a maximized window: restoring it fills the space", MaximizedNeighborCloses)
 Test("a video in full screen leaves its neighbors alone and comes back", FullscreenAndBack)
+Test("going in and out of full screen again and again does not use up the tiler's patience", FullscreenOften)
 Test("an app that needs 1000 px gets it", WideApp)
 Test("after a restart of the tiler, windows keep their places", Restart)
 Test("a restart leaves a maximized window maximized", RestartMaximized)
@@ -119,6 +120,15 @@ FullscreenAndBack() {
     Expect(At(a), LEFT, "A has not moved")
     WinSetStyle("+0xC40000", b), WinMove(300, 300, 700, 500, b), Settle()
     Expect(At(a) At(b), LEFT RIGHT, "back")
+}
+
+FullscreenOften() {
+    a := Open("A"), Settle()
+    Loop 7 {
+        WinSetStyle("-0xC40000", a), WinMove(0, 0, 2560, 1440, a), Fake.active := a, Settle()
+        WinSetStyle("+0xC40000", a), WinMove(300, 300, 700, 500, a), Fake.active := 0, Settle()
+    }
+    Expect(At(a), FULL)
 }
 
 WideApp() {
