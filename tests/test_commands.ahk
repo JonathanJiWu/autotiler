@@ -10,6 +10,7 @@ Test("re-tiling with one screen away uses the screen that is left", RetileOneScr
 Test("floating takes a window out of the grid and keeps it on top", FloatOut)
 Test("floating again puts it back where it was", FloatAndBack)
 Test("a floating window stays out after a restart, until you put it back", FloatSurvivesRestart)
+Test("stopping the tiler takes floating windows off the top, a reload does not", FloatEndsWithTiler)
 Test("an always-on-top window joins the grid when you ask for it", TileTopmost)
 Test("a window that cannot be resized stays out, and you are told", FloatDialog)
 Test("nothing moves while paused", NothingWhilePaused)
@@ -101,6 +102,15 @@ FloatSurvivesRestart() {
     ToggleFloat(), Settle()
     Expect(IsOnTop(a), false, "A on top")
     Expect(At(b) At(a), LEFT RIGHT, "A is back")
+}
+
+FloatEndsWithTiler() {
+    a := Open("A"), b := Open("B"), Settle()
+    Fake.active := a, ToggleFloat(), Settle()
+    ReleaseFloating("Reload")
+    Expect(IsOnTop(a), true, "after a reload")
+    ReleaseFloating("Menu")
+    Expect(IsOnTop(a), false, "after an exit")
 }
 
 TileTopmost() {

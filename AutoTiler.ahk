@@ -35,6 +35,7 @@ GAP_PX := 0                  ; Space around and between windows
 NEW_WINDOW_DELAY_MS := 150   ; Let a new window finish drawing its frame before it is tiled
 DESKTOP_SETTLE_MS := 300     ; After a switch to another desktop, wait until its windows have appeared
 SCREENS_SETTLE_MS := 800     ; After a screen has come, gone or changed size, wait until Windows is done with it
+CHECK_EVERY_MS := 250        ; How often to look, even if Windows has not reported anything
 
 ; Programs that are never tiled (lowercase)
 IGNORED_PROCESSES := [
@@ -185,6 +186,7 @@ KeepOnTop(hwnd, on) {
 TogglePause(*) {
     global paused := !paused, dropped := 0
 
+    Tray.Update()
     Notice.Show(paused ? "Tiling is paused" : "Tiling is on")
     if (!paused) {
         places.Clear()     ; Windows may have moved meanwhile: take them over as they are now
@@ -1386,8 +1388,10 @@ class Sys {
 ; WHAT YOU SEE
 ; =========================
 
-; A short message on the screen
+; A short message at the bottom of the screen the pointer is on, in the colors of the theme
 class Notice {
+    static window := 0
+
     ; Never over a full-screen program
     static Show(text) {
         if (!Quiet()) {
@@ -1396,16 +1400,210 @@ class Notice {
     }
 
     static Draw(text) {
+        static COLOR_HIGHLIGHT := 13, COLOR_HIGHLIGHTTEXT := 14
+        static WS_EX_TRANSPARENT := 0x20, WS_EX_NOACTIVATE := 0x8000000    ; Lets clicks through, takes no focus
+        static hide := ObjBindMethod(this, "Hide")
+
+        this.Hide()
+        this.window := Gui("-Caption +AlwaysOnTop +ToolWindow +E" (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE), text)
+        this.window.BackColor := SysColor(COLOR_HIGHLIGHT)
+        this.window.MarginX := 20
+        this.window.MarginY := 10
+        this.window.SetFont("s12 c" SysColor(COLOR_HIGHLIGHTTEXT), "Segoe UI")
+        this.window.AddText(, text)
+        WinSetTransparent(235, this.window)
+        this.window.Show("Hide")
+        this.window.GetPos(,, &w, &h)
+        Sys.Cursor(&x, &y)
+        screen := ScreenAt(GetScreens(), x, y)
+        this.window.Show(Format("NA x{} y{}", screen.x + (screen.w - w) // 2, screen.y + screen.h - h - 60))
+        SetTimer(hide, -1600)
     }
+
+    static Hide() {
+        if (this.window) {
+            this.window.Destroy()
+            this.window := 0
+        }
+    }
+}
+
+; The icon in the taskbar and its menu
+class Tray {
+    static PAUSE := "Pause tiling`tCtrl+Win+P"
+
+    static SetUp() {
+        static MSGFLT_ALLOW := 1
+
+        menu := A_TrayMenu
+        menu.Delete()
+        menu.Add(this.PAUSE, TogglePause)
+        menu.Add("Re-tile this desktop`tCtrl+Win+R", Retile)
+        menu.Add()
+        menu.Add("Shortcuts", (*) => MsgBox(ShortcutText(), "AutoTiler shortcuts"))
+        menu.Add("Reload", (*) => Reload())
+        menu.Add("Exit", (*) => ExitApp())
+        menu.Default := "Shortcuts"    ; On a double-click
+        ; When Explorer restarts, programs have to add their icons again. Without this, a program that runs as
+        ; administrator is not told.
+        DllCall("ChangeWindowMessageFilterEx", "Ptr", A_ScriptHwnd
+            , "UInt", DllCall("RegisterWindowMessage", "Str", "TaskbarCreated", "UInt"), "UInt", MSGFLT_ALLOW, "Ptr", 0)
+        this.Update()
+    }
+
+    static Update() {
+        if (paused) {
+            A_TrayMenu.Check(this.PAUSE)
+        } else {
+            A_TrayMenu.Uncheck(this.PAUSE)
+        }
+        A_IconTip := paused ? "AutoTiler (paused)" : "AutoTiler"
+        icon := DrawIcon(paused)
+        TraySetIcon("HICON:*" icon,, true)    ; * makes a copy
+        DllCall("DestroyIcon", "Ptr", icon)
+    }
+}
+
+; The icon: three columns next to two rows, in the theme's color, or grey while paused
+DrawIcon(paused) {
+    static SM_CXSMICON := 49, COLOR_HIGHLIGHT := 13
+    static TILES := [[0, 3, 3, 10], [4, 3, 3, 10], [8, 3, 3, 10], [12, 0, 4, 7], [12, 8, 4, 8]]    ; x, y, w, h in 16ths
+
+    size := SysGet(SM_CXSMICON)
+    color := Integer("0xFF" (paused ? "808080" : SysColor(COLOR_HIGHLIGHT)))
+    header := Buffer(40, 0)
+    NumPut("UInt", header.Size, "Int", size, "Int", -size, "UShort", 1, "UShort", 32, header)
+    picture := DllCall("CreateDIBSection", "Ptr", 0, "Ptr", header, "UInt", 0, "Ptr*", &pixels := 0, "Ptr", 0, "UInt", 0, "Ptr")
+    for tile in TILES {
+        left := tile[1] * size // 16
+        top := tile[2] * size // 16
+        Loop (tile[2] + tile[4]) * size // 16 - top {
+            y := top + A_Index - 1
+            Loop (tile[1] + tile[3]) * size // 16 - left {
+                NumPut("UInt", color, pixels, (y * size + left + A_Index - 1) * 4)
+            }
+        }
+    }
+    mask := DllCall("CreateBitmap", "Int", size, "Int", size, "UInt", 1, "UInt", 1, "Ptr", Buffer(size * size, 0), "Ptr")
+    info := Buffer(32, 0)
+    NumPut("Int", 1, info, 0), NumPut("Ptr", mask, info, 16), NumPut("Ptr", picture, info, 24)
+    icon := DllCall("CreateIconIndirect", "Ptr", info, "Ptr")
+    DllCall("DeleteObject", "Ptr", mask)
+    DllCall("DeleteObject", "Ptr", picture)
+    return icon
+}
+
+; A color of the current theme, as RRGGBB
+SysColor(index) {
+    color := DllCall("GetSysColor", "Int", index, "UInt")
+    return Format("{:02X}{:02X}{:02X}", color & 0xFF, color >> 8 & 0xFF, color >> 16 & 0xFF)
+}
+
+ShortcutText() {
+    text := ""
+    for shortcut in SHORTCUTS {
+        if (shortcut.label = "Win+F1") {
+            text .= "Win+F1 to Win+F9:  Go to desktop 1 to 9`n"
+        } else if (!RegExMatch(shortcut.label, "^Win\+F\d$")) {
+            text .= shortcut.label ":  " shortcut.does "`n"
+        }
+    }
+    return text "`nWindows' own shortcuts move a window to another tile:`n"
+        . "Win+Left or Win+Right:  First or last tile on its screen`n"
+        . "Win+Shift+Left or Win+Shift+Right:  The other screen"
 }
 
 ; =========================
 ; START
 ; =========================
 
-if (A_LineFile = A_ScriptFullPath) {    ; Not when the tests include this file
-    Main()
+Main() {
+    Persistent()
+    OnError(LogError)
+    OnExit(ReleaseFloating)
+    UsePixels()
+    WinWait("ahk_class Shell_TrayWnd",, 60)    ; At sign-in, Windows Explorer may not be ready yet
+    Desktops.Load()
+    Tray.SetUp()
+    for shortcut in SHORTCUTS {
+        Hotkey(shortcut.key, shortcut.run)
+    }
+    StartTiling()
+    Notice.Show("Tiling is on")
 }
 
-Main() {
+; Events only make Tidy() run sooner. The timer makes sure that it runs, even if Windows does not report something.
+StartTiling() {
+    static WM_DISPLAYCHANGE := 0x7E, WM_SYSCOLORCHANGE := 0x15
+    static MOVESIZESTART := 0xA, MOVESIZEEND := 0xB, MINIMIZESTART := 0x16, MINIMIZEEND := 0x17
+
+    DllCall("RegisterShellHookWindow", "Ptr", A_ScriptHwnd)
+    OnMessage(DllCall("RegisterWindowMessage", "Str", "SHELLHOOK", "UInt"), OnShellEvent)
+    OnMessage(WM_DISPLAYCHANGE, (*) => Kick(100))
+    OnMessage(WM_SYSCOLORCHANGE, (*) => Tray.Update())
+    callback := CallbackCreate(OnWindowEvent, "F", 7)
+    for events in [[MOVESIZESTART, MOVESIZEEND], [MINIMIZESTART, MINIMIZEEND]] {
+        DllCall("SetWinEventHook", "UInt", events[1], "UInt", events[2], "Ptr", 0, "Ptr", callback
+            , "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
+    }
+    SetTimer(Look, CHECK_EVERY_MS)
+}
+
+Look() => Tidy()
+
+; A window has opened, closed or become active
+OnShellEvent(code, *) {
+    static CREATED := 1, DESTROYED := 2, ACTIVATED := 4
+
+    code &= 0x7FFF    ; The highest bit only says that a full-screen program is involved
+    if (code = CREATED || code = DESTROYED || code = ACTIVATED) {
+        Kick()
+    }
+}
+
+OnWindowEvent(hook, event, hwnd, object, child, *) {
+    if (object = 0 && child = 0) {    ; The window itself, not something inside it
+        if (event <= 0xB) {
+            OnMoveSize(event, hwnd)
+        } else {
+            Kick()
+        }
+    }
+}
+
+; Without the tiler nobody could take floating windows off the top again. After a reload it still knows them.
+ReleaseFloating(reason, *) {
+    if (reason != "Reload" && reason != "Single") {
+        DetectHiddenWindows(true)
+        for hwnd in WinGetList() {
+            if (IsFloating(hwnd)) {
+                StopFloating(hwnd)
+            }
+        }
+    }
+    return 0
+}
+
+; Writes an error down instead of showing a box, which could cover a game. Tiling goes on at the next look. The same
+; error is written once a minute at most.
+LogError(error, *) {
+    static last := "", at := 0
+
+    entry := Format("line {} ({}): {} {}", error.Line, error.What, error.Message, error.Extra)
+    if (entry != last || A_TickCount - at > 60000) {
+        last := entry
+        at := A_TickCount
+        try {
+            log := A_ScriptDir "\AutoTiler-errors.log"
+            if (FileExist(log) && FileGetSize(log) > 100000) {
+                FileDelete(log)
+            }
+            FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") "  " entry "`n", log, "UTF-8")
+        }
+    }
+    return 1
+}
+
+if (A_LineFile = A_ScriptFullPath) {    ; Not when the tests include this file
+    Main()
 }

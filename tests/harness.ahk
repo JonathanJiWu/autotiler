@@ -78,7 +78,7 @@ RawWindow(class, title, exStyle := 0) {
 ; A window of another process
 AppWindow(title, options := "", show := "", mode := "") {
     Run(Format('"{}" "{}\window.ahk" "{}" "{}" "{}" "{}"', A_AhkPath, A_ScriptDir, title, options, show, mode),,, &pid)
-    hwnd := WinWait(title " ahk_pid " pid,, 10)
+    hwnd := WinWait(title " ahk_class AutoHotkeyGUI ahk_pid " pid,, 10)
     opened.Push({Destroy: (*) => ProcessClose(pid)})
     return hwnd
 }
@@ -273,7 +273,9 @@ MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
 }
 
 Replace(Sys, {Activate: (this, hwnd) => Fake.Do("activate " WinGetTitle(hwnd))})
+RealDraw := Notice.GetOwnPropDesc("Draw").Call
 Replace(Notice, {Draw: (this, text) => Fake.Do("say " text)})
+Replace(Tray, {Update: (this) => 0})
 
 ; Everything the tiler did to the session so far, in order
 Actions() {
@@ -312,3 +314,47 @@ Game() {
 }
 
 Replace(Sys, {Launch: (this, file) => Fake.Do("launch " file)})
+
+; ---------------------------------------------------------------- the tiler running by itself
+
+; Waits until a condition holds, and returns how many ms that took (9999 if it never did)
+Within(condition, limit := 2000) {
+    start := A_TickCount
+    while (A_TickCount - start < limit) {
+        if (condition()) {
+            return A_TickCount - start
+        }
+        Sleep(10)
+    }
+    return 9999
+}
+
+; Counts how often the test windows really move or change size, by window
+class Moves {
+    static counts := Map(), last := Map(), hook := 0
+
+    static Start(windows) {
+        this.counts := Map(), this.last := Map()
+        for hwnd in windows {
+            this.counts[hwnd] := 0, this.last[hwnd] := OuterRect(hwnd)
+        }
+        if (!this.hook) {
+            this.hook := DllCall("SetWinEventHook", "UInt", 0x800B, "UInt", 0x800B, "Ptr", 0
+                , "Ptr", CallbackCreate(ObjBindMethod(this, "Seen"), "F", 7), "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
+        }
+    }
+
+    static Seen(hook, event, hwnd, object, *) {
+        if (object = 0 && this.counts.Has(hwnd) && (rect := OuterRect(hwnd)) != this.last[hwnd]) {
+            this.last[hwnd] := rect, this.counts[hwnd] += 1
+        }
+    }
+
+    static Most() {
+        most := 0
+        for hwnd, count in this.counts {
+            most := Max(most, count)
+        }
+        return most
+    }
+}
