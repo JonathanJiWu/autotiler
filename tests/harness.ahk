@@ -14,6 +14,7 @@ Test(name, body) {
     } catch as e {
         problems.Push("error: " e.Message (e.Extra ? " (" e.Extra ")" : "") " in " e.What ", line " e.Line " of " RegExReplace(e.File, ".*\\"))
     }
+    CloseWindows()
     Report((problems.Length ? "FAIL " : "ok ") name)
     for problem in problems {
         Report("       " problem)
@@ -34,3 +35,71 @@ Finish() {
     Report("done")
     ExitApp()
 }
+
+; ---------------------------------------------------------------- windows
+
+opened := []    ; test windows and processes to clean up
+
+; A resizable window of this process
+Win(title, options := "", show := "w500 h400 x200 y200 NA") {
+    g := Gui("+Resize " options, title)
+    g.Show(show)
+    opened.Push(g)
+    return g.Hwnd
+}
+
+; A window of any class, for classes that a Gui cannot have
+RawWindow(class, title, exStyle := 0) {
+    static proc := DllCall("GetProcAddress", "Ptr", DllCall("GetModuleHandle", "Str", "user32", "Ptr"), "AStr", "DefWindowProcW", "Ptr")
+    static names := Map()
+    if (!names.Has(class)) {
+        names[class] := Buffer(StrPut(class))
+        StrPut(class, names[class])
+        wc := Buffer(80, 0)
+        NumPut("UInt", 80, wc, 0), NumPut("Ptr", proc, wc, 8), NumPut("Ptr", names[class].Ptr, wc, 64)
+        DllCall("RegisterClassExW", "Ptr", wc)
+    }
+    hwnd := DllCall("CreateWindowExW", "UInt", exStyle, "Str", class, "Str", title, "UInt", 0x10CF0000
+        , "Int", 200, "Int", 200, "Int", 500, "Int", 400, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr")
+    opened.Push({Destroy: (*) => DllCall("DestroyWindow", "Ptr", hwnd)})
+    return hwnd
+}
+
+; A window of another process
+AppWindow(title, options := "", show := "", mode := "") {
+    Run(Format('"{}" "{}\window.ahk" "{}" "{}" "{}" "{}"', A_AhkPath, A_ScriptDir, title, options, show, mode),,, &pid)
+    hwnd := WinWait(title " ahk_pid " pid,, 10)
+    opened.Push({Destroy: (*) => ProcessClose(pid)})
+    return hwnd
+}
+
+CloseWindows() {
+    for item in opened {
+        try item.Destroy()
+    }
+    opened.Length := 0
+}
+
+; What Frameless does to a window: marks it and clips a strip off every side
+MakeFrameless(hwnd, strip := 4) {
+    DllCall("SetPropW", "Ptr", hwnd, "Str", "Frameless.OriginalStyle", "Ptr", 1)
+    WinGetPos(,, &w, &h, hwnd)
+    DllCall("SetWindowRgn", "Ptr", hwnd, "Ptr", DllCall("CreateRectRgn", "Int", strip, "Int", strip, "Int", w - strip, "Int", h - strip, "Ptr"), "Int", 1)
+}
+
+OuterRect(hwnd) {
+    WinGetPos(&x, &y, &w, &h, hwnd)
+    return Show({x: x, y: y, w: w, h: h})
+}
+
+Show(r) => r ? Format("({},{} {}x{})", r.x, r.y, r.w, r.h) : "none"
+
+; ---------------------------------------------------------------- monitors: the user's two screens
+
+BIG_MONITOR := {full: {l: 0, t: 0, r: 2560, b: 1440}, work: {l: 0, t: 0, r: 2560, b: 1440}}
+PORTRAIT_MONITOR := {full: {l: 2560, t: -255, r: 3640, b: 1665}, work: {l: 2560, t: -255, r: 3640, b: 1665}}
+monitors := [BIG_MONITOR, PORTRAIT_MONITOR]
+Sys.DefineProp("Monitors", {Call: (this) => monitors})
+
+knownGames := Map("d:\games\wukong\b1.exe", true)
+Sys.DefineProp("KnownGames", {Call: (this) => knownGames})
