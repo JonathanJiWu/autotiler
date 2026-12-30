@@ -18,6 +18,7 @@ FileAppend(code, folder "\FramelessTest.cs", "UTF-8")
 RunWait(Format('"{}\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize /subsystemversion:6.02 "/out:{}\FramelessTest.exe" "{}\FramelessTest.cs"', A_WinDir, folder, folder),, "Hide")
 Run(folder "\FramelessTest.exe",,, &framelessPid)
 Sleep(500)
+Sys.DefineProp("IsBeingMoved", {Call: RealIsBeingMoved})
 StartTiling()
 
 Test("what you see of each window fills its tile", VisibleAreaFillsTile)

@@ -4,6 +4,7 @@
 Fake.DefineProp("Reset", {Call: (this) => (this.actions := [], this.active := 0, this.works := false)})
 Fake.Reset()    ; no desktop service: every window counts as being on this desktop
 NEW_WINDOW_DELAY_MS := 150
+Sys.DefineProp("IsBeingMoved", {Call: RealIsBeingMoved})
 StartTiling()
 
 Test("a slow app ends up in its tile, even if it goes back to the place it remembers a few times first", SlowApp)
