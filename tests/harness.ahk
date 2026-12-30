@@ -21,6 +21,7 @@ Test(name, body) {
     } catch as e {
         problems.Push("error: " e.Message (e.Extra ? " (" e.Extra ")" : "") " in " e.What ", line " e.Line " of " RegExReplace(e.File, ".*\\"))
     }
+    SetTimer(TidySoon, 0)    ; Nothing left over from this test may run during the next one
     CloseWindows()
     Forget()
     Fake.Reset()
@@ -185,10 +186,12 @@ NEW_WINDOW_DELAY_MS := 20
 DESKTOP_SETTLE_MS := 0
 SCREENS_SETTLE_MS := 0
 
-; Opens a window on the current desktop
+; Opens a window on the current desktop. The tiler must not look before the desktop is known, so no timer may come between.
 Open(title, options := "", show := "w500 h400 x200 y200 NA") {
+    Critical("On")
     hwnd := Win(title, options, show)
     Fake.desk[hwnd] := Fake.ids[Fake.current + 1]
+    Critical("Off")
     return hwnd
 }
 
@@ -222,6 +225,7 @@ Forget() {
     layouts.Clear()
     waiting.Clear()
     visited.Clear()
+    global serviceRetryAt := 0
 }
 
 ; The tiles on the user's screens
@@ -267,3 +271,25 @@ MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
     WinMove(x, y, w, h, hwnd)
     Settle()
 }
+
+Replace(Sys, {Activate: (this, hwnd) => Fake.Do("activate " WinGetTitle(hwnd))})
+Replace(Notice, {Draw: (this, text) => Fake.Do("say " text)})
+
+; Everything the tiler did to the session so far, in order
+Actions() {
+    Sleep(150)    ; Activating a window waits for the desktop switch
+    text := ""
+    for action in Fake.actions {
+        text .= (A_Index > 1 ? "; " : "") action
+    }
+    return text
+}
+
+; The user goes to another desktop
+Visit(index) {
+    Fake.current := index
+    Fake.Cloak()
+    Settle()
+}
+
+DeskOf(hwnd) => Fake.desk[hwnd]

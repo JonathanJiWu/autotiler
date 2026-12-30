@@ -80,11 +80,12 @@ NOT_GAMES := ["blender.exe"]
 ;   tries           how often it has been sent to this tile
 ;   strikes, strikeAt    how often it has left its tile by itself, and since when that is counted
 ;   cloakedAt       since when it has been invisible without being hidden, or 0
+;   restoring       it opened maximized and is being returned to its normal size
 ; }
 places := Map()
 shares := Map()     ; "desktop|screen" -> sizes, after a window has been resized by hand
 layouts := Map()    ; "desktop|screen" -> {of, tiles}: the tiles worked out last, and for which windows
-waiting := Map()    ; window -> {since, next}: windows that are not in the grid yet
+waiting := Map()    ; window -> {since, next, desk}: windows that are not in the grid yet
 visited := Map()    ; desktops that have been tidied since the tiler started
 
 ; Compares what is on the screen with the places it remembers, and corrects the difference. Costs little when nothing
@@ -123,8 +124,11 @@ Tidy() {
 
         ForgetClosed()
         adopt := !visited.Has(desk)
-        Arrange(desk, screens, WindowsHere(desk, adopt), adopt)
+        noRoom := Arrange(desk, screens, WindowsHere(desk, adopt), adopt)
         visited[desk] := true
+        if (noRoom.Length) {
+            Overflow(noRoom)
+        }
     } finally {
         Critical(wasCritical)
     }
@@ -162,8 +166,13 @@ WindowsHere(desk, adopt := false) {
         if (IsMinimized(hwnd)) {
             continue
         }
-        ; A window that is already in the grid stays there when it goes full screen, although it drops its frame then
-        if (IsInGrid(hwnd, desk) ? CanTile(hwnd) || IsFullscreen(hwnd) : IsReady(hwnd, adopt)) {
+        if (IsInGrid(hwnd, desk)) {
+            places[hwnd].cloakedAt := 0
+            ; It stays in the grid when it goes full screen, although it drops its frame then
+            if (CanTile(hwnd) || IsFullscreen(hwnd)) {
+                list.Push(hwnd)
+            }
+        } else if (IsReady(hwnd, desk, adopt)) {
             list.Push(hwnd)
         }
     }
@@ -177,13 +186,13 @@ WindowsHere(desk, adopt := false) {
 
 ; Is a window that is not in the grid ready to join it? A new one first gets a moment to finish drawing its frame; one
 ; that is adopted or comes back does not need that.
-IsReady(hwnd, adopt := false) {
+IsReady(hwnd, desk, adopt) {
     if (!CanTile(hwnd) || IsFullscreen(hwnd)) {
         return false
     }
     now := A_TickCount
     if (!waiting.Has(hwnd)) {
-        waiting[hwnd] := {since: now, next: 0}
+        waiting[hwnd] := {since: now, next: 0, desk: ""}
     }
     age := now - waiting[hwnd].since
     if (age < NEW_WINDOW_DELAY_MS && !adopt && !places.Has(hwnd)) {
@@ -193,9 +202,12 @@ IsReady(hwnd, adopt := false) {
     if (now < waiting[hwnd].next) {
         return false
     }
-    if (!Desktops.IsOnCurrent(hwnd)) {
-        waiting[hwnd].next := now + (age < 3000 ? 200 : 5000)    ; Asking is slow, so not at every look
-        return false
+    if (waiting[hwnd].desk != desk) {    ; Asking Windows is slow, so once it is known to be here, that is remembered
+        if (!Desktops.IsOnCurrent(hwnd)) {
+            waiting[hwnd].next := now + (age < 3000 ? 200 : 5000)
+            return false
+        }
+        waiting[hwnd].desk := desk
     }
     return true
 }
@@ -217,18 +229,21 @@ IsBrieflyCloaked(hwnd, place) {
 
 ; Puts the given windows of a desktop into the grid, and returns the ones there is no room for. With adopt, windows
 ; keep the screen they are on and the order they are in; that is how the tiler takes over a desktop it has not seen yet.
-Arrange(desk, screens, windows, adopt := false) {
+; Elsewhere means that it is not the desktop you are looking at.
+Arrange(desk, screens, windows, adopt := false, elsewhere := false) {
     present := Map()
     for hwnd in windows {
         present[hwnd] := true
     }
     groups := GroupsOf(desk, screens, present)
-    if (FollowTheUser(desk, screens, groups)) {
-        groups := GroupsOf(desk, screens, present)
+    covered := ""
+    if (!elsewhere) {
+        if (FollowTheUser(desk, screens, groups)) {
+            groups := GroupsOf(desk, screens, present)
+        }
+        covered := CoveredScreen(screens)
     }
-    noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt)
-
-    covered := CoveredScreen(screens)
+    noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt, covered)
     for screen in screens {
         group := groups[screen.key]
         if (group.Length && screen.key != covered) {
@@ -267,7 +282,7 @@ GroupsOf(desk, screens, present) {
 }
 
 ; Finds a place for the windows that are not in the grid yet
-PlaceNewcomers(desk, screens, groups, windows, adopt) {
+PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
     newcomers := []
     Loop windows.Length {
         hwnd := windows[windows.Length + 1 - A_Index]    ; From back to front: the oldest first
@@ -296,7 +311,7 @@ PlaceNewcomers(desk, screens, groups, windows, adopt) {
         }
         screen := ScreenByKey(screens, key)
         if (screen && groups[key].Length < screen.cap) {
-            Join(hwnd, desk, key, order, groups)
+            Join(hwnd, desk, key, order, groups, !adopt && !place)
         } else {
             undecided.Push(hwnd)
         }
@@ -304,9 +319,9 @@ PlaceNewcomers(desk, screens, groups, windows, adopt) {
 
     noRoom := []
     for hwnd in undecided {
-        screen := FindRoom(screens, groups)
+        screen := FindRoom(screens, groups, covered)
         if (screen) {
-            Join(hwnd, desk, screen.key, NextOrder(), groups)
+            Join(hwnd, desk, screen.key, NextOrder(), groups, !adopt)
         } else {
             noRoom.Push(hwnd)
         }
@@ -314,21 +329,27 @@ PlaceNewcomers(desk, screens, groups, windows, adopt) {
     return noRoom
 }
 
-Join(hwnd, desk, key, order, groups) {
-    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, strikes: 0, strikeAt: 0, cloakedAt: 0}
+Join(hwnd, desk, key, order, groups, opened) {
+    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, tries: 0, strikes: 0, strikeAt: 0, cloakedAt: 0
+        , restoring: IsMaximized(hwnd) && opened}
     AddInOrder(groups[key], hwnd)
     if (waiting.Has(hwnd)) {
         waiting.Delete(hwnd)
     }
 }
 
-FindRoom(screens, groups) {
+; The first screen with room. One that a full-screen program covers is the last choice.
+FindRoom(screens, groups, covered) {
+    behind := 0
     for screen in screens {
         if (groups[screen.key].Length < screen.cap) {
-            return screen
+            if (screen.key != covered) {
+                return screen
+            }
+            behind := screen
         }
     }
-    return 0
+    return behind
 }
 
 AddInOrder(group, hwnd) {
@@ -391,8 +412,7 @@ TilesFor(desk, screen, group) {
 PutInPlace(hwnd, place, tile) {
     static MAX_TRIES := 3, MAX_STRIKES := 5
 
-    place.cloakedAt := 0
-    if (IsMaximized(hwnd) || IsFullscreen(hwnd)) {
+    if ((IsMaximized(hwnd) && !place.restoring) || IsFullscreen(hwnd)) {
         place.target := 0    ; It covers the screen for now, and goes to its tile afterwards
         return
     }
@@ -422,6 +442,7 @@ PutInPlace(hwnd, place, tile) {
     } else if (place.tries < MAX_TRIES) {
         place.rest := 0
         place.tries += 1
+        place.restoring := false
         PlaceVisible(hwnd, tile)
         Kick(80)
     } else {
@@ -586,6 +607,98 @@ ShareOut(hwnd, rect, desk, screens, groups) {
     }
     shares[key] := sizes
     return true
+}
+
+; =========================
+; MORE WINDOWS THAN FIT
+; =========================
+
+serviceRetryAt := 0    ; After the desktop service has failed, when to try it again
+
+; Moves windows that have no room here to the next desktop that has, or to a new one. If you opened one of them
+; yourself, you go along, unless follow is off or a full-screen program is in front.
+Overflow(windows, follow := true) {
+    global serviceRetryAt
+
+    if (A_TickCount < serviceRetryAt) {
+        return
+    }
+    screens := GetScreens()
+    room := 0
+    for screen in screens {
+        room += screen.cap
+    }
+    count := Desktops.Count()
+    here := Desktops.Current()
+    active := Sys.Active()
+    elsewhere := WindowsByDesktop()
+    moved := 0
+    yours := 0
+    for hwnd in windows {
+        index := here + 1
+        while (elsewhere.Has(index) && elsewhere[index].Length >= room) {
+            index += 1
+        }
+        if (count < 1 || (index >= count && !Desktops.Create()) || !Desktops.Move(hwnd, index)) {
+            serviceRetryAt := A_TickCount + 5000    ; Until then the window is left alone
+            break
+        }
+        count := Max(count, index + 1)
+        if (!elsewhere.Has(index)) {
+            elsewhere[index] := []
+        }
+
+        ; Its new neighbors make room now, not when you get there
+        desk := Desktops.Id(index)
+        if (!visited.Has(desk)) {
+            Arrange(desk, screens, elsewhere[index], true, true)
+            visited[desk] := true
+        }
+        elsewhere[index].InsertAt(1, hwnd)
+        Arrange(desk, screens, elsewhere[index], false, true)
+
+        moved += 1
+        last := {hwnd: hwnd, index: index}
+        if (hwnd = active) {
+            yours := last
+        }
+    }
+
+    if (yours && follow && !Quiet()) {
+        Desktops.Go(yours.index)
+        Notice.Show("Desktop " yours.index + 1)
+        SetTimer(() => Sys.Activate(yours.hwnd), -120)    ; Its desktop has to appear first
+    } else if (moved) {
+        Notice.Show(moved = 1 ? ShortTitle(last.hwnd) " is on desktop " last.index + 1 : moved " windows are on the next desktop")
+    }
+}
+
+; The windows of every desktop that belong in the grid: number -> [window]. Slow, because Windows is asked about each.
+WindowsByDesktop() {
+    byDesktop := Map()
+    before := DetectHiddenWindows(true)    ; Windows on other desktops count as hidden
+    for hwnd in WinGetList() {
+        if (DllCall("IsWindowVisible", "Ptr", hwnd) && !IsMinimized(hwnd) && CanTile(hwnd)) {
+            index := Desktops.Of(hwnd)
+            if (!byDesktop.Has(index)) {
+                byDesktop[index] := []
+            }
+            byDesktop[index].Push(hwnd)
+        }
+    }
+    DetectHiddenWindows(before)
+    return byDesktop
+}
+
+; Is a full-screen program in front? Then nothing may take the focus, switch desktops or show a message.
+Quiet() => IsFullscreen(Sys.Active())
+
+ShortTitle(hwnd) {
+    title := "A window"
+    try {
+        title := WinGetTitle(hwnd)
+    }
+    return StrLen(title) > 40 ? RTrim(SubStr(title, 1, 38)) "..." : title
 }
 
 ; =========================
@@ -972,6 +1085,12 @@ class Sys {
 
     static Active() => WinExist("A")
 
+    static Activate(hwnd) {
+        try {
+            WinActivate(hwnd)
+        }
+    }
+
     static Cursor(&x, &y) {
         point := Buffer(8, 0)
         DllCall("GetCursorPos", "Ptr", point)
@@ -1001,6 +1120,23 @@ class Sys {
             }
         }
         return games
+    }
+}
+
+; =========================
+; WHAT YOU SEE
+; =========================
+
+; A short message on the screen
+class Notice {
+    ; Never over a full-screen program
+    static Show(text) {
+        if (!Quiet()) {
+            this.Draw(text)
+        }
+    }
+
+    static Draw(text) {
     }
 }
 
