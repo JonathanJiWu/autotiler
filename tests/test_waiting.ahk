@@ -36,10 +36,10 @@ RealMove() {
         Sleep(50)
         DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x27, "Ptr", 0), Sleep(50)    ; right arrow
         DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x0D, "Ptr", 0)               ; Enter
-        Within(() => released != "", 1000)
-    } until (released != before)
+        Within(() => released != "", 3000)
+    } until (released != "" && released != before)
     DllCall("UnhookWinEvent", "Ptr", hook)
-    Expect(released != before, true, "the window has moved")
+    Expect(released != "" && released != before, true, "the window has moved")
     Expect(Within(() => At(c) = THIRD1 && At(a) = THIRD3) < 9999, true, At(a) At(b) At(c))
     Fake.pointer := {x: 0, y: 0}
 }
