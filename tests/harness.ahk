@@ -123,6 +123,8 @@ class Fake {
     static current := 0        ; number of the current one, from 0
     static desk := Map()       ; window -> id of its desktop
     static works := true       ; false: the desktop service does not answer
+    static recorded := ""      ; what Windows has written down as the current desktop, if that is out of date
+    static fading := false     ; windows of the desktop you left stay visible for a while
     static actions := []       ; what the tiler did to the session
     static active := 0         ; the active window
     static input := false      ; has the user just pressed or moved something?
@@ -134,6 +136,8 @@ class Fake {
         this.current := 0
         this.desk := Map()
         this.works := true
+        this.recorded := ""
+        this.fading := false
         this.actions := []
         this.active := 0
         this.input := false
@@ -150,6 +154,9 @@ class Fake {
     }
 
     static Cloak() {
+        if (this.fading) {
+            return
+        }
         for hwnd, id in this.desk {
             DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", 13, "Int*", id != this.ids[this.current + 1], "UInt", 4)
         }
@@ -171,7 +178,7 @@ Replace(Desktops, {
     Load: (this) => 0,
     Count: (this) => Fake.works ? Fake.ids.Length : -1,
     Current: (this) => Fake.works ? Fake.current : -1,
-    CurrentId: (this) => Fake.ids[Fake.current + 1],
+    CurrentId: (this) => Fake.recorded != "" ? Fake.recorded : Fake.ids[Fake.current + 1],
     Id: (this, index) => Fake.ids[index + 1],
     Of: (this, hwnd) => Fake.works && DllCall("IsWindowVisible", "Ptr", hwnd) ? Fake.IndexOf(hwnd) : -1,
     Move: (this, hwnd, index) => Fake.works && (Fake.desk[hwnd] := Fake.ids[index + 1], Fake.Cloak(), true),
@@ -225,7 +232,7 @@ Forget() {
     layouts.Clear()
     waiting.Clear()
     visited.Clear()
-    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0
+    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0, landed := 0
 }
 
 ; The tiles on the user's screens
@@ -272,9 +279,9 @@ MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
     Settle()
 }
 
-Replace(Sys, {Activate: (this, hwnd) => Fake.Do("activate " WinGetTitle(hwnd))})
+Replace(Sys, {Activate: (this, hwnd) => DllCall("IsWindow", "Ptr", hwnd) && Fake.Do("activate " WinGetTitle(hwnd))})
 RealDraw := Notice.GetOwnPropDesc("Draw").Call
-Replace(Notice, {Draw: (this, text) => Fake.Do("say " text)})
+Replace(Notice, {Draw: (this, text, *) => Fake.Do("say " text)})
 Replace(Tray, {Update: (this) => 0})
 
 ; Everything the tiler did to the session so far, in order

@@ -158,6 +158,9 @@ StartFloating(hwnd) {
 
     screen := ScreenOf(hwnd, GetScreens())
     rect := VisibleRect(hwnd)
+    if (!rect) {
+        return
+    }
     if (IsMaximized(hwnd)) {
         Unmaximize(hwnd)
     }
@@ -179,8 +182,9 @@ KeepOnTop(hwnd, on) {
     static HWND_TOPMOST := -1, HWND_NOTOPMOST := -2
     static SWP_NOSIZE := 0x1, SWP_NOMOVE := 0x2, SWP_NOACTIVATE := 0x10, SWP_ASYNCWINDOWPOS := 0x4000
 
+    wait := DllCall("IsHungAppWindow", "Ptr", hwnd) ? SWP_ASYNCWINDOWPOS : 0    ; Only wait for an app that responds
     DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", on ? HWND_TOPMOST : HWND_NOTOPMOST, "Int", 0, "Int", 0, "Int", 0, "Int", 0
-        , "UInt", SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+        , "UInt", SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | wait)
 }
 
 TogglePause(*) {
@@ -217,20 +221,25 @@ SwitchTo(index) {
     Notice.Show("Desktop " index + 1)
 }
 
-; After a switch, what you type has to go to the window you see in front, not to the one you left
+; After a switch, what you type has to go to the window you see in front, not to the one you left. Windows of the old
+; desktop can still be visible, and activating one of them would take you back, so every window is asked for its desktop.
 FocusFrontWindow() {
+    current := Desktops.Current()
     active := Sys.Active()
-    if (active && Desktops.Of(active) = Desktops.Current()) {
+    if (active && Desktops.Of(active) = current) {
         return
     }
+    before := DetectHiddenWindows(true)    ; The new ones may not be visible yet
+    front := 0
     for hwnd in WinGetList() {
-        if (!IsMinimized(hwnd) && IsAppWindow(hwnd)) {
-            Sys.Activate(hwnd)
-            return
+        if (IsAppWindow(hwnd) && !IsMinimized(hwnd) && Desktops.Of(hwnd) = current) {
+            front := hwnd
+            break
         }
     }
-    if (background := WinExist("ahk_class Progman")) {
-        Sys.Activate(background)
+    DetectHiddenWindows(before)
+    if (front || (front := WinExist("ahk_class Progman"))) {    ; On an empty desktop, the background
+        Sys.Activate(front)
     }
 }
 
@@ -339,6 +348,9 @@ Tidy(force := false, follow := true) {
             return    ; Its end calls again
         }
         screens := GetScreens()
+        if (!screens.Length) {
+            return    ; All of them are off or changing just now
+        }
         layout := ""
         for screen in screens {
             layout .= Format("{}:{},{},{},{} ", screen.key, screen.x, screen.y, screen.w, screen.h)
@@ -356,7 +368,7 @@ Tidy(force := false, follow := true) {
             deskSince := A_TickCount
         }
         calmAt := Max(screensSince + SCREENS_SETTLE_MS, deskSince + DESKTOP_SETTLE_MS)
-        if (A_TickCount < calmAt) {
+        if (!force && A_TickCount < calmAt) {
             Kick(calmAt - A_TickCount + 10)
             return
         }
@@ -409,7 +421,7 @@ WindowsHere(desk, atOnce := false) {
         if (IsInGrid(hwnd, desk)) {
             places[hwnd].cloakedAt := 0
             ; It stays in the grid when it goes full screen, although it drops its frame then
-            if (CanTile(hwnd) || IsFullscreen(hwnd)) {
+            if (CanTile(hwnd) || (IsFullscreen(hwnd) && !IsGame(hwnd))) {
                 list.Push(hwnd)
             }
         } else if (IsReady(hwnd, desk, atOnce)) {
@@ -443,7 +455,7 @@ IsReady(hwnd, desk, atOnce) {
         return false
     }
     if (waiting[hwnd].desk != desk) {    ; Asking Windows is slow, so once it is known to be here, that is remembered
-        if (!Desktops.IsOnCurrent(hwnd)) {
+        if (!Desktops.IsOn(hwnd, desk)) {
             waiting[hwnd].next := now + (age < 3000 ? 200 : 5000)
             return false
         }
@@ -472,17 +484,17 @@ Arrange(desk, screens, windows, adopt := false, elsewhere := false) {
         present[hwnd] := true
     }
     groups := GroupsOf(desk, screens, present)
-    covered := ""
+    covered := Map()
     if (!elsewhere) {
         if (FollowTheUser(desk, screens, groups)) {
             groups := GroupsOf(desk, screens, present)
         }
-        covered := CoveredScreen(screens)
+        covered := CoveredScreens(screens, desk)
     }
     noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt, covered)
     for screen in screens {
         group := groups[screen.key]
-        if (group.Length && screen.key != covered) {
+        if (group.Length && !covered.Has(screen.key)) {
             tiles := TilesFor(desk, screen, group)
             for i, hwnd in group {
                 PutInPlace(hwnd, places[hwnd], tiles[i])
@@ -492,11 +504,32 @@ Arrange(desk, screens, windows, adopt := false, elsewhere := false) {
     return noRoom
 }
 
-; The screen that a full-screen program in front covers, or "". A game may change its resolution; the windows behind it
-; wait until it is done.
-CoveredScreen(screens) {
-    hwnd := Sys.Active()
-    return IsFullscreen(hwnd) ? ScreenOf(hwnd, screens).key : ""
+; The screens that a full-screen program covers: key -> true. It need not be the active window: you may be using the other
+; screen while a game waits on this one. Windows behind it are left alone until it is gone, because a game may change the
+; resolution. A window of the grid in front of it takes the screen back.
+CoveredScreens(screens, desk) {
+    covered := Map()
+    decided := Map()
+    active := Sys.Active()
+    if (IsFullscreen(active)) {
+        key := ScreenOf(active, screens).key
+        covered[key] := true
+        decided[key] := true
+    }
+    for hwnd in WinGetList() {    ; From front to back
+        if (IsMinimized(hwnd)) {
+            continue
+        }
+        full := IsFullscreen(hwnd)
+        if (full || IsInGrid(hwnd, desk)) {
+            key := ScreenOf(hwnd, screens).key
+            if (full && !decided.Has(key)) {
+                covered[key] := true
+            }
+            decided[key] := true
+        }
+    }
+    return covered
 }
 
 ; The windows that are in the grid now, in order, for each screen: screen key -> [window]
@@ -541,6 +574,8 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
             order := NextOrder()
             if (adopt) {
                 key := ScreenOf(hwnd, screens).key
+            } else if (landed && landed.hwnd = hwnd) {
+                key := ScreenAt(screens, landed.x, landed.y).key
             } else if (IsMaximized(hwnd)) {
                 Unmaximize(hwnd)         ; It opened that way because it was closed that way
             }
@@ -582,7 +617,7 @@ FindRoom(screens, groups, covered) {
     behind := 0
     for screen in screens {
         if (groups[screen.key].Length < screen.cap) {
-            if (screen.key != covered) {
+            if (!covered.Has(screen.key)) {
                 return screen
             }
             behind := screen
@@ -689,6 +724,7 @@ PutInPlace(hwnd, place, tile) {
 
 dragged := 0    ; {hwnd, from}: the window the user is moving or resizing right now, and where it was
 dropped := 0    ; {hwnd, from, x, y}: the window the user has just let go, where it was, and where the pointer is
+landed := 0     ; The same for a window that is not in the grid yet, like a browser tab that was dragged out
 
 ; Windows reports that the user starts (0xA) or stops (0xB) moving or resizing a window
 OnMoveSize(event, hwnd) {
@@ -725,15 +761,23 @@ IsDragging() {
 
 ; If the user has moved or resized a window of the grid, changes the places to match. Returns whether it did.
 FollowTheUser(desk, screens, groups) {
-    global dropped
+    global dropped, landed
 
     if (dropped) {
         done := dropped
         dropped := 0
         hwnd := done.hwnd
-        rect := VisibleRect(hwnd)
-        if (!rect || !IsInGroups(hwnd, desk, groups) || IsMaximized(hwnd) || IsSame(rect, done.from)) {
+        if (!IsInGroups(hwnd, desk, groups)) {
+            landed := done
             return false
+        }
+        rect := VisibleRect(hwnd)
+        if (!rect || IsMaximized(hwnd) || IsSame(rect, done.from)) {
+            return false
+        }
+        if (Sys.IsSnapped(hwnd)) {    ; Windows has put it somewhere else than where the pointer is
+            done.x := rect.x + rect.w // 2
+            done.y := rect.y + rect.h // 2
         }
         places[hwnd].rest := 0    ; Wherever it goes now, it has to be put in its tile
         places[hwnd].sent := 0
@@ -784,8 +828,9 @@ MoveInGrid(hwnd, x, y, desk, screens, groups) {
 
     place.screen := screen.key
     place.order := NextOrder()
-    if (group.Length) {
-        tile := layouts[desk "|" screen.key].tiles[at]
+    layout := layouts.Get(desk "|" screen.key, 0)
+    if (layout && at && at <= layout.tiles.Length) {
+        tile := layout.tiles[at]
         if (screen.across ? x > tile.x + tile.w // 2 : y > tile.y + tile.h // 2) {
             at += 1    ; Past the middle of that window, so behind it
         }
@@ -850,7 +895,7 @@ ShareOut(hwnd, rect, desk, screens, groups) {
 serviceRetryAt := 0    ; After the desktop service has failed, when to try it again
 
 ; Moves windows that have no room here to the next desktop that has, or to a new one. If you opened one of them
-; yourself, you go along, unless follow is off or a full-screen program is in front.
+; yourself, you go along, unless follow is off or a full-screen program is on one of your screens.
 Overflow(windows, follow := true) {
     global serviceRetryAt
 
@@ -864,7 +909,12 @@ Overflow(windows, follow := true) {
     }
     count := Desktops.Count()
     here := Desktops.Current()
+    if (count < 1 || here < 0) {
+        serviceRetryAt := A_TickCount + 5000    ; Until then the windows are left alone
+        return
+    }
     active := Sys.Active()
+    playing := CoveredScreens(screens, Desktops.CurrentId()).Count > 0
     elsewhere := WindowsByDesktop()
     moved := 0
     yours := 0
@@ -873,8 +923,8 @@ Overflow(windows, follow := true) {
         while (elsewhere.Has(index) && elsewhere[index].Length >= room) {
             index += 1
         }
-        if (count < 1 || (index >= count && !Desktops.Create()) || !Desktops.Move(hwnd, index)) {
-            serviceRetryAt := A_TickCount + 5000    ; Until then the window is left alone
+        if ((index >= count && !Desktops.Create()) || !Desktops.Move(hwnd, index)) {
+            serviceRetryAt := A_TickCount + 5000
             break
         }
         count := Max(count, index + 1)
@@ -898,7 +948,7 @@ Overflow(windows, follow := true) {
         }
     }
 
-    if (yours && follow && !Quiet()) {
+    if (yours && follow && !playing) {
         SwitchTo(yours.index)
         SetTimer(() => Sys.Activate(yours.hwnd), -120)    ; Its desktop has to appear first
     } else if (moved) {
@@ -965,11 +1015,11 @@ class Desktops {
     static Create() => this.Ask("CreateDesktop", "Int") != -1
     static Works() => this.Count() > 0
 
-    ; Right after a switch, windows of the other desktop can still be visible. Windows that are pinned to all desktops
-    ; have no number and do not count.
-    static IsOnCurrent(hwnd) {
+    ; Right after a switch, windows of the other desktop can still be visible, so being visible is not enough. Windows
+    ; that are pinned to all desktops have no number and do not count.
+    static IsOn(hwnd, id) {
         index := this.Of(hwnd)
-        return index >= 0 ? index = this.Current() : !this.Works()
+        return index >= 0 ? this.Id(index) = id : !this.Works()
     }
 
     ; A desktop's id stays the same when desktops before it are removed. This one is quick, because Windows keeps it in
@@ -1136,23 +1186,32 @@ CanTile(hwnd) {
     }
 }
 
-verdicts := Map()    ; "process id|window class" -> {ignored, at}
+verdicts := Map()    ; "process id|window class" -> {ignored, game, at}
 
-; Is this window's program or class on one of the lists, or is it a game? Remembered for 10 seconds, because looking
-; up a program takes time, and Windows may recognize a new game only after it has started.
-IsIgnored(hwnd) {
-    class := WinGetClass(hwnd)
-    key := WinGetPID(hwnd) "|" class
-    if (!verdicts.Has(key) || A_TickCount - verdicts[key].at > 10000) {
-        if (verdicts.Count > 200) {
-            verdicts.Clear()
+; Is this window's program or class on one of the lists, or is it a game?
+IsIgnored(hwnd) => Verdict(hwnd).ignored
+IsGame(hwnd) => Verdict(hwnd).game
+
+; Remembered for 10 seconds, because looking up a program takes time, and Windows may recognize a new game only after it
+; has started
+Verdict(hwnd) {
+    try {
+        class := WinGetClass(hwnd)
+        key := WinGetPID(hwnd) "|" class
+        if (!verdicts.Has(key) || A_TickCount - verdicts[key].at > 10000) {
+            if (verdicts.Count > 200) {
+                verdicts.Clear()
+            }
+            path := WinGetProcessPath(hwnd)
+            SplitPath(path, &name)
+            listed := HasItem(IGNORED_CLASSES, class) || HasItem(IGNORED_PROCESSES, StrLower(name))
+            game := !listed && LooksLikeGame(path, class)
+            verdicts[key] := {ignored: listed || game, game: game, at: A_TickCount}
         }
-        path := WinGetProcessPath(hwnd)
-        SplitPath(path, &name)
-        ignored := HasItem(IGNORED_CLASSES, class) || HasItem(IGNORED_PROCESSES, StrLower(name)) || LooksLikeGame(path, class)
-        verdicts[key] := {ignored: ignored, at: A_TickCount}
+        return verdicts[key]
+    } catch {
+        return {ignored: true, game: false}    ; It has just closed
     }
-    return verdicts[key].ignored
 }
 
 LooksLikeGame(path, class) {
@@ -1166,7 +1225,7 @@ LooksLikeGame(path, class) {
 
 ; Is this window in full screen, like a game or a video? Covering the monitor is not enough: when the taskbar hides itself, a
 ; maximized window does that too, and so does a window that has the screen to itself. But a program that goes full screen
-; drops its resize border.
+; drops its resize border. Some games keep it.
 IsFullscreen(hwnd) {
     static WS_THICKFRAME := 0x40000
     static SHELL := ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
@@ -1175,7 +1234,7 @@ IsFullscreen(hwnd) {
         return false
     }
     try {
-        if (WinGetStyle(hwnd) & WS_THICKFRAME || HasItem(SHELL, WinGetClass(hwnd))) {
+        if ((WinGetStyle(hwnd) & WS_THICKFRAME && !IsGame(hwnd)) || HasItem(SHELL, WinGetClass(hwnd))) {
             return false
         }
         WinGetPos(&x, &y, &w, &h, hwnd)
@@ -1313,9 +1372,14 @@ HasItem(list, item) {
 
 ; Everything the tiler reads from or does to the session as a whole. Kept in one place so the tests can replace it.
 class Sys {
-    ; Each monitor's full area, and the part that is not taken up by a taskbar
+    ; Each monitor's full area, and the part that is not taken up by a taskbar. Looked up once a second at most.
     static Monitors() {
+        static list := [], readAt := 0
+        if (list.Length && A_TickCount - readAt < 1000) {
+            return list
+        }
         list := []
+        readAt := A_TickCount
         try {
             Loop MonitorGetCount() {
                 MonitorGet(A_Index, &fl, &ft, &fr, &fb)
@@ -1389,12 +1453,15 @@ class Notice {
 
     ; Never over a full-screen program
     static Show(text) {
-        if (!Quiet()) {
-            this.Draw(text)
+        screens := GetScreens()
+        Sys.Cursor(&x, &y)
+        screen := ScreenAt(screens, x, y)
+        if (screen && !Quiet() && !CoveredScreens(screens, Desktops.CurrentId()).Has(screen.key)) {
+            this.Draw(text, screen)
         }
     }
 
-    static Draw(text) {
+    static Draw(text, screen) {
         static COLOR_HIGHLIGHT := 13, COLOR_HIGHLIGHTTEXT := 14
         static WS_EX_TRANSPARENT := 0x20, WS_EX_NOACTIVATE := 0x8000000    ; Lets clicks through, takes no focus
         static hide := ObjBindMethod(this, "Hide")
@@ -1409,8 +1476,6 @@ class Notice {
         WinSetTransparent(235, this.window)
         this.window.Show("Hide")
         this.window.GetPos(,, &w, &h)
-        Sys.Cursor(&x, &y)
-        screen := ScreenAt(GetScreens(), x, y)
         this.window.Show(Format("NA x{} y{}", screen.x + (screen.w - w) // 2, screen.y + screen.h - h - 60))
         SetTimer(hide, -1600)
     }

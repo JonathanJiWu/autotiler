@@ -8,6 +8,8 @@ Test("dropped on the upper half of the portrait screen, it goes on top", JoinAbo
 Test("dropped on the lower half of the portrait screen, it goes below", JoinBelow)
 Test("dropping a window on a full screen swaps it with the one under the pointer", FullScreenSwaps)
 Test("a maximized window dragged to the other screen joins that screen", DragMaximized)
+Test("a window dropped on a snap layout goes where Windows has put it", DropOnSnapLayout)
+Test("a tab torn off onto the portrait screen stays there", TearOffTab)
 Test("Win+Right swaps with the last window", SnapRight)
 Test("Win+Shift+Right moves the window to the other screen", OtherScreenByKeyboard)
 Test("a window that jumps to the other screen by itself is put back", NotTheUser)
@@ -72,6 +74,22 @@ DragMaximized() {
     Fake.pointer := {x: 3000, y: 310}
     OnMoveSize(0xB, a), Settle()
     Expect(At(a) At(b), TALL FULL)
+}
+
+DropOnSnapLayout() {
+    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
+    OnMoveSize(0xA, a)
+    WinMove(1280, 0, 1280, 1440, a)
+    Fake.pointer := {x: 700, y: 20}, Fake.snapped := true    ; the pointer is still on the menu of layouts at the top
+    OnMoveSize(0xB, a), Settle()
+    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+}
+
+TearOffTab() {
+    a := Open("A"), Settle()
+    b := Open("B", "", "x2700 y300 w600 h500 NA")
+    OnMoveSize(0xA, b), Fake.pointer := {x: 2900, y: 320}, OnMoveSize(0xB, b), Settle()
+    Expect(At(a) At(b), FULL TALL)
 }
 
 SnapRight() {

@@ -19,6 +19,7 @@ Test("nothing moves when nothing has changed", NothingChanges)
 Test("five windows opened at once get five tiles, in the order they opened", FiveAtOnce)
 Test("a window that vanishes while it is being placed is no problem", VanishesMidway)
 Test("a dialog takes no space", DialogTakesNoSpace)
+Test("a game that Windows recognizes late leaves the grid, even in full screen", GameRecognizedLate)
 Finish()
 
 FillUp() {
@@ -174,4 +175,14 @@ DialogTakesNoSpace() {
     a := Open("A"), dialog := Open("Dialog", "-Resize"), Settle()
     Expect(At(a), FULL, "A")
     Expect(At(dialog) != FULL, true, "the dialog is left alone")
+}
+
+GameRecognizedLate() {
+    a := Open("A"), Settle()
+    Expect(IsInGrid(a, "one"), true, "before")
+    WinSetStyle("-0xC40000", a), WinMove(0, 0, 2560, 1440, a)
+    path := StrLower(A_AhkPath)
+    knownGames[path] := true, verdicts.Clear(), Settle()
+    Expect(IsInGrid(a, "one"), false, "after")
+    knownGames.Delete(path), verdicts.Clear()
 }

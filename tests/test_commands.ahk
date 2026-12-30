@@ -6,6 +6,7 @@ Test("re-tiling evens out a hand-made split", RetileEvensOut)
 Test("re-tiling brings back maximized and floating windows, in their old order", RetileGathers)
 Test("re-tiling gives an app that insisted on its place another chance", RetileInsisting)
 Test("re-tiling seven windows: five stay, two go to the next desktop, and so do not you", RetileSeven)
+Test("re-tiling works while paused, also on a desktop you have only just come to", RetilePausedElsewhere)
 Test("re-tiling with one screen away uses the screen that is left", RetileOneScreen)
 Test("floating takes a window out of the grid and keeps it on top", FloatOut)
 Test("floating again puts it back where it was", FloatAndBack)
@@ -63,6 +64,17 @@ RetileSeven() {
     Expect(At(w[1]) At(w[2]) At(w[3]) At(w[4]) At(w[5]), THIRD1 THIRD2 THIRD3 TOP BOTTOM, "five")
     Expect(DeskOf(w[6]) At(w[6]) " " DeskOf(w[7]) At(w[7]), "new2" LEFT " new2" RIGHT, "two")
     Expect(Fake.current, 0, "you are on desktop number")
+}
+
+RetilePausedElsewhere() {
+    global DESKTOP_SETTLE_MS := 300
+    Fake.ids.Push("two")
+    a := Open("A"), Tidy(), Sleep(350), Settle()
+    TogglePause()
+    Visit(1)
+    b := Open("B"), Retile(), Sleep(50)
+    Expect(At(b), FULL)
+    DESKTOP_SETTLE_MS := 0
 }
 
 RetileOneScreen() {

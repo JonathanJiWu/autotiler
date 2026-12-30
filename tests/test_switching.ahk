@@ -8,6 +8,8 @@ Test("when a desktop is removed, the windows you are looking at stay", DesktopRe
 Test("without a working desktop service, five windows are tiled and the sixth is left alone", ServiceDead)
 Test("without a working desktop service, the sixth window moves in when there is room", ServiceDeadThenRoom)
 Test("a window pinned to all desktops is left alone", Pinned)
+Test("if Windows is slow to write down a switch, nothing is mixed up", SwitchRecordedLate)
+Test("a moment without any screen is no problem", NoScreens)
 Finish()
 
 BackAndForth() {
@@ -87,4 +89,25 @@ Pinned() {
     Settle()
     Expect(At(a), FULL, "A")
     Expect(OuterRect(pinned) != FULL, true, "the pinned window is left alone")
+}
+
+SwitchRecordedLate() {
+    Fake.ids.Push("two")
+    w := Five()
+    Visit(1)
+    x := Open("X"), y := Open("Y"), Settle()
+    Visit(0)
+    Fake.recorded := "one", Visit(1)    ; you are on desktop 2, but Windows still says 1
+    Expect(DeskOf(x) DeskOf(y), "twotwo", "X and Y are still where you are")
+    Fake.recorded := "", Settle()
+    Expect(At(x) At(y), LEFT RIGHT, "X and Y")
+    Visit(0)
+    Expect(At(w[1]) At(w[2]) At(w[3]) At(w[4]) At(w[5]), THIRD1 THIRD2 THIRD3 TOP BOTTOM, "the first desktop")
+}
+
+NoScreens() {
+    global monitors := []
+    a := Open("A"), Tidy(), Notice.Show("Hello"), Tidy()
+    monitors := [BIG_MONITOR, PORTRAIT_MONITOR], Settle()
+    Expect(At(a), FULL)
 }

@@ -21,6 +21,7 @@ Test("a maximized window is not full screen, even without a visible taskbar", Ma
 Test("a window whose tile is the whole screen is not full screen", FillingIsNotFullscreen)
 Test("a borderless window over a whole monitor is full screen", BorderlessIsFullscreen)
 Test("a maximized window that drops its frame, like F11 in a browser, is full screen", F11IsFullscreen)
+Test("a game over the whole screen is full screen, even if it kept its resize border", GameIsFullscreen)
 Test("the desktop itself is not a full-screen program", DesktopIsNotFullscreen)
 Test("an ordinary window is not full screen", () => Expect(IsFullscreen(Win("App")) || IsFullscreen(0), false))
 
@@ -87,6 +88,12 @@ F11IsFullscreen() {
     WinSetStyle(-(THICKFRAME | CAPTION), hwnd)
     DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 2560, "Int", 1440, "UInt", 0x34)
     Expect(IsFullscreen(hwnd), true)
+}
+
+GameIsFullscreen() {
+    game := RawWindow("UnrealWindow", "Game"), app := RawWindow("SomeApp", "App")
+    WinMove(0, 0, 2560, 1440, game), WinMove(0, 0, 2560, 1440, app)
+    Expect(IsFullscreen(game) IsFullscreen(app), "10", "game, app")
 }
 
 DesktopIsNotFullscreen() {

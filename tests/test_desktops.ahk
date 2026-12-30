@@ -5,6 +5,8 @@ Test("a sixth window that you open goes to the next desktop, and you go along", 
 Test("a sixth window from the background goes there without you", SixthInBackground)
 Test("behind a full-screen game, a sixth window is put away without a sound", SixthBehindGame)
 Test("while a game covers the big screen, a new window goes to the portrait screen", PrefersFreeScreen)
+Test("a game keeps its screen while you use a window on the other one", GameWithoutFocus)
+Test("a window of the grid in front of a game takes the screen back", GridInFrontOfGame)
 Test("if only the game's screen has room, the new window waits behind the game", BehindTheGame)
 Test("the next desktop's windows make room", NextDesktopInUse)
 Test("if the next desktop is full too, a new one is made", NextDesktopFull)
@@ -46,6 +48,25 @@ PrefersFreeScreen() {
     b := Open("B"), Settle()
     Expect(At(b), TALL, "B")
     Expect(Actions(), "")
+}
+
+GameWithoutFocus() {
+    a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), Settle()
+    Game()
+    Fake.active := d
+    e := Open("E"), Settle()
+    Expect(At(d) At(e), TOP BOTTOM, "E goes to the screen without the game")
+    f := Open("F"), Fake.active := f, Settle()
+    Expect(Fake.current, 0, "you are not taken away from the game, desktop number")
+    Expect(DeskOf(f), "new2", "F's desktop")
+}
+
+GridInFrontOfGame() {
+    a := Open("A"), Settle()
+    Game()
+    WinMoveTop(a), Fake.active := a
+    b := Open("B"), Settle()
+    Expect(At(a) At(b), LEFT RIGHT)
 }
 
 BehindTheGame() {

@@ -9,6 +9,7 @@ Test("an app shortcut starts an app that is not open, once, and its window gets 
 Test("the app you started takes you along when there is no room here", AppNoRoom)
 Test("a missing program is reported instead of started", AppMissing)
 Test("going to desktop 3 of 1 makes two more, and typing goes to the window in front", GoToThird)
+Test("typing goes to a window of the new desktop, even while the old one is still fading out", GoToWhileFading)
 Test("going to a desktop returns when the desktop service is dead", GoToDead)
 Test("every shortcut has a valid key of its own, and none of the old ones is missing", AllShortcuts)
 Finish()
@@ -64,6 +65,17 @@ GoToThird() {
     Expect(Fake.ids.Length " " Fake.current, "3 2", "desktops, and the current number")
     Settle(), GoToDesktop(1)
     Expect(Actions(), "go to desktop 3; say Desktop 3; go to desktop 1; say Desktop 1; activate A")
+}
+
+GoToWhileFading() {
+    Fake.ids.Push("two")
+    Visit(1)
+    b := Open("B"), Settle()
+    Visit(0)
+    a := Open("A"), Settle()    ; in front of everything
+    Fake.active := a, Fake.fading := true
+    GoToDesktop(2)
+    Expect(Actions(), "go to desktop 2; say Desktop 2; activate B")
 }
 
 GoToDead() {
