@@ -3,10 +3,11 @@
 #Include harness.ahk
 
 seed := A_Args.Length > 1 ? Integer(A_Args[2]) : 20261230
-steps := A_Args.Length > 2 ? Integer(A_Args[3]) : 90
+steps := A_Args.Length > 2 ? Integer(A_Args[3]) : 60
 history := []
 
-Test("random actions, seed " seed, RandomActions)
+Test("random actions, seed " seed, () => RandomActions("next desktop"))
+Test("random actions while windows are divided, seed " seed, () => RandomActions("divide"))
 Finish()
 
 ; A number from 1 to n
@@ -15,8 +16,10 @@ Pick(n) {
     return Mod(seed >> 8, n) + 1
 }
 
-RandomActions() {
+RandomActions(mode) {
+    global whenFull := mode
     windows := []
+    history.Length := 0
     Loop steps {
         here := []
         for hwnd in windows {
@@ -26,7 +29,7 @@ RandomActions() {
         }
         hwnd := here.Length ? here[Pick(here.Length)] : 0
         name := hwnd ? WinGetTitle(hwnd) : ""
-        action := (!hwnd || (windows.Length < 9 && Pick(3) = 1)) ? "open" : ["close", "minimize", "restore", "maximize", "hide", "show", "drag", "stretch", "snap", "other screen", "float", "retile", "go", "video", "restore", "drag"][Pick(16)]
+        action := (!hwnd || (windows.Length < 9 && Pick(3) = 1)) ? "open" : ["close", "minimize", "restore", "maximize", "hide", "show", "drag", "stretch", "snap", "other screen", "float", "retile", "go", "video", "restore", "drag", "option"][Pick(17)]
         Fake.input := false, Fake.snapped := false, Fake.active := 0
         switch action {
             case "open":
@@ -70,6 +73,10 @@ RandomActions() {
                 }
             case "retile": Retile()
             case "go": GoToDesktop(Pick(3))
+            case "option":
+                if (Pick(3) = 1) {
+                    SetWhenFull(whenFull = "divide" ? "next desktop" : "divide")
+                }
             case "video":
                 if (Usable(hwnd) && !IsMaximized(hwnd)) {
                     WinSetStyle("-0xC40000", hwnd), WinMove(0, 0, 2560, 1440, hwnd), Fake.active := hwnd, Settle()
@@ -134,7 +141,7 @@ Check(windows) {
                     problems.Push(r.name " at " Show(r) " sticks out of screen " screen.key)
                 }
             }
-            if (count > screen.cap) {
+            if (count > screen.cap && whenFull != "divide" && desk = Fake.ids[Fake.current + 1]) {
                 problems.Push(count " windows on screen " screen.key)
             }
             if (count && !covering && area != screen.w * screen.h) {

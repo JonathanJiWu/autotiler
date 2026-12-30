@@ -6,9 +6,18 @@ Dynamic window tiling for Windows 11 in one AutoHotkey script. The windows on a 
 |---|---|
 | Landscape | One window fills it, two take halves, three take thirds |
 | Portrait | One window fills it, two take the top and bottom half |
-| All full | The next window goes to the next virtual desktop |
+| All full | The next window goes to the next virtual desktop, or the windows that are there are divided further. You choose |
 
 Games, full-screen programs, dialogs and always-on-top windows are left alone. While a game fills a screen, nothing takes the focus or switches desktops.
+
+## When a desktop is full
+
+Right-click the tray icon and open **When a desktop is full**:
+
+- **Use the next desktop** (the default): a sixth window goes to the next virtual desktop. You go along if you opened it yourself.
+- **Keep dividing this desktop:** everything stays where you are. Each new window goes where it gets the most space: a further row on the portrait screen, or a column of the landscape screen divided into top and bottom, starting on the right. When it closes, its neighbors take the space back.
+
+The choice is kept in `settings.ini`. Switching back to the next desktop sends the extra windows there.
 
 ## Shortcuts
 

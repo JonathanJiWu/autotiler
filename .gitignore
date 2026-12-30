@@ -3,6 +3,7 @@
 
 # Personal, or written while running
 shortcuts.txt
+settings.ini
 backup/
 *.log
 *.out

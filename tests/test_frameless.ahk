@@ -23,6 +23,7 @@ StartTiling()
 Test("what you see of each window fills its tile", VisibleAreaFillsTile)
 Test("the two tools do not undo each other's work", NoTugOfWar)
 Test("re-tiling moves nothing that is already in place", RetileIsCalm)
+Test("divided tiles are filled as well, although they touch only one edge of the screen", DividedTiles)
 ProcessClose(framelessPid), ProcessWaitClose(framelessPid, 3)
 try DirDelete(folder, true)
 Finish()
@@ -54,6 +55,26 @@ NoTugOfWar() {
     Expect(Seen(a) Seen(b) Seen(c), THIRD1 THIRD2 THIRD3)
     Moves.Start([a, b, c]), Sleep(1000)
     Expect(Moves.Most(), 0, "moves in a calm second")
+}
+
+DividedTiles() {
+    global whenFull := "divide"
+    w := []
+    for title in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+        w.Push(AppWindow(title))
+    }
+    All() {
+        text := ""
+        for hwnd in w {
+            text .= Seen(hwnd)
+        }
+        return text
+    }
+    wanted := THIRD1 TOP2 TOP3 ROW1 ROW2 ROW3 LOW3 LOW2
+    Expect(Within(() => All() = wanted, 5000) < 9999, true, All())
+    Sleep(400), Moves.Start(w), Sleep(1000)
+    Expect(Moves.Most() " " (All() = wanted), "0 1", "moves in a calm second, and still in place")
+    whenFull := "next desktop"
 }
 
 RetileIsCalm() {

@@ -11,6 +11,7 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 - When a window closes, the others **spread out** to fill the screen, and the layout is **dynamic**.
 - The big screen holds up to 3 columns and the portrait screen up to 2 rows. A sixth window goes to the next virtual desktop.
 - The existing shortcuts and the single AutoHotkey script stay.
+- What happens when every tile is taken is an option: use the next virtual desktop, or keep all windows here and go on dividing the existing ones. The first is the default.
 
 ## How it behaves
 
@@ -72,6 +73,23 @@ A small on-screen message in the theme's colors replaces the tooltip. The tray i
 
 - New shortcuts for moving windows from tile to tile. Windows' own Win+Arrow and Win+Shift+Arrow do this with the dynamic layout.
 - Restricting who can edit the script. It runs as administrator, but any program on this PC can change it.
+
+## When every tile is taken
+
+The option "When a desktop is full" in the tray menu, kept in `settings.ini`.
+
+| | Use the next desktop | Keep dividing this desktop |
+|---|---|---|
+| A sixth window | Goes to the next desktop with room | Goes where it gets the most space here |
+| Portrait screen | At most 2 rows | Any number of rows |
+| Big screen | 3 columns | 3 columns, each divided from top to bottom. The last column first |
+| A window closes | The others spread out | Its column takes the space back; an empty column is given to the others |
+| A window is dragged to a full screen | It swaps with the one it is dropped on | It gets a row there, or divides the one it is dropped on |
+| Ctrl+Win+R | Equal sizes | Equal sizes, and columns with equally many windows |
+
+Nothing moves when dividing is switched on. When it is switched off, the windows that are too many go to the next desktop, without you. Other desktops follow when you visit them.
+
+There is no lower limit for the size of a tile. Apps that need more get it at the expense of their neighbors, as long as it fits.
 
 ## Adding shortcuts
 

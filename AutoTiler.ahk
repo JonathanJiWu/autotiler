@@ -4,7 +4,8 @@
  * The windows on each screen always share all of it:
  *   Big (landscape) screen   one window fills it, two take halves, three take thirds
  *   Portrait screen          one window fills it, two take the top and bottom half
- *   Both full                the next window goes to the next virtual desktop
+ *   Both full                the next window goes to the next virtual desktop, or the windows here are divided further;
+ *                            choose which from the tray icon
  * The layout adjusts itself when a window opens, closes, or is minimized, moved or resized.
  *
  * Shortcuts (press Ctrl+Win+A to see them all)
@@ -25,6 +26,8 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 
+VERSION := "1.0.0"
+
 ; =========================
 ; SETTINGS
 ; =========================
@@ -37,6 +40,12 @@ DESKTOP_SETTLE_MS := 300     ; After a switch to another desktop, wait until its
 SCREENS_SETTLE_MS := 800     ; After a screen has come, gone or changed size, wait until Windows is done with it
 CHECK_EVERY_MS := 250        ; How often to look, even if Windows has not reported anything
 INSIST_MS := 10000           ; An app that leaves its tile again within this time counts as insisting on its place
+
+; What happens when every tile on a desktop is taken. Choose it from the tray icon; the choice is kept in settings.ini.
+;   "next desktop"    A new window goes to the next virtual desktop
+;   "divide"          It stays here, and the windows that are here are divided further
+whenFull := "next desktop"
+SETTINGS_FILE := A_ScriptDir "\settings.ini"
 
 ; Programs that are never tiled (lowercase)
 IGNORED_PROCESSES := [
@@ -97,11 +106,7 @@ Retile(*) {
     UsePixels()
     screens := GetScreens(true)
     desk := Desktops.CurrentId()
-    for screen in screens {
-        if (shares.Has(desk "|" screen.key)) {
-            shares.Delete(desk "|" screen.key)
-        }
-    }
+    ForgetShares(desk)
     for hwnd in WinGetList() {
         if (IsFloating(hwnd)) {
             StopFloating(hwnd)
@@ -118,7 +123,7 @@ Retile(*) {
             }
         }
     }
-    Tidy(true, false)
+    Tidy(true, false, true)
 }
 
 ; Takes the active window out of the grid and keeps it on top of the others, or puts it back
@@ -178,6 +183,27 @@ KeepOnTop(hwnd, on) {
     wait := DllCall("IsHungAppWindow", "Ptr", hwnd) ? SWP_ASYNCWINDOWPOS : 0    ; Only wait for an app that responds
     DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", on ? HWND_TOPMOST : HWND_NOTOPMOST, "Int", 0, "Int", 0, "Int", 0, "Int", 0
         , "UInt", SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | wait)
+}
+
+; Chooses what happens when every tile is taken, and remembers it
+SetWhenFull(choice) {
+    global whenFull := choice
+
+    try {
+        IniWrite(choice, SETTINGS_FILE, "AutoTiler", "WhenFull")
+    }
+    Tray.Update()
+    Notice.Show(choice = "divide" ? "When full: keep dividing this desktop" : "When full: use the next desktop")
+    if (!paused) {
+        Tidy(true, false)
+    }
+}
+
+LoadSettings() {
+    global whenFull
+
+    choice := IniRead(SETTINGS_FILE, "AutoTiler", "WhenFull", "")
+    whenFull := choice = "divide" ? "divide" : "next desktop"
 }
 
 TogglePause(*) {
@@ -576,7 +602,9 @@ WindowsUse(keys) {
 
 ; Where each window belongs: window -> {
 ;   desk, screen    its desktop (id) and screen (key)
-;   order           windows on a screen are sorted by this number; kept while a window is away, so it finds its place again
+;   order           its column, or its row on a portrait screen. They are sorted by this number, and windows with the same
+;                   number share a column. Kept while a window is away, so it finds its place again
+;   part            its position in that column, from top to bottom
 ;   here            is it in the grid right now? Not while it is minimized, hidden or floating
 ;   target          the tile it was last sent to, or 0
 ;   rest            where it came to rest, or 0 while it is on its way
@@ -587,15 +615,15 @@ WindowsUse(keys) {
 ;   coveredOn       the screen (key) it was last seen covering, or ""
 ; }
 places := Map()
-shares := Map()     ; "desktop|screen" -> sizes, after a window has been resized by hand
+shares := Map()     ; "desktop|screen" and "desktop|screen|order" -> sizes, after a window has been resized by hand
 layouts := Map()    ; "desktop|screen" -> {of, tiles}: the tiles worked out last, and for which windows
 waiting := Map()    ; window -> {since, next, desk}: windows that are not in the grid yet
 visited := Map()    ; desktops that have been tidied since the tiler started
 
 ; Compares what is on the screen with the places it remembers, and corrects the difference. Costs little when nothing
 ; has changed, so it can run often. With force it also runs while tiling is paused. Without follow you stay on this
-; desktop, even if your window has to go to another one.
-Tidy(force := false, follow := true) {
+; desktop, even if your window has to go to another one. With even the columns get equal numbers of windows.
+Tidy(force := false, follow := true, even := false) {
     static lastDesk := "", deskSince := 0, lastScreens := "", screensSince := 0
 
     if (paused && !force) {
@@ -637,10 +665,10 @@ Tidy(force := false, follow := true) {
 
         ForgetClosed()
         adopt := !visited.Has(desk)
-        noRoom := Arrange(desk, screens, WindowsHere(desk, adopt || force), adopt)
+        noRoom := Arrange(desk, screens, WindowsHere(desk, adopt || force), adopt,, even)
         visited[desk] := true
         if (noRoom.Length) {
-            Overflow(noRoom, follow && !adopt)
+            Overflow(noRoom, follow && !adopt && !noRoom.evicted)
         }
     } finally {
         Critical(wasCritical)
@@ -741,7 +769,7 @@ IsBrieflyCloaked(hwnd, place) {
 ; Puts the given windows of a desktop into the grid, and returns the ones there is no room for. With adopt, windows
 ; keep the screen they are on and the order they are in; that is how the tiler takes over a desktop it has not seen yet.
 ; Elsewhere means that it is not the desktop you are looking at.
-Arrange(desk, screens, windows, adopt := false, elsewhere := false) {
+Arrange(desk, screens, windows, adopt := false, elsewhere := false, even := false) {
     present := Map()
     for hwnd in windows {
         present[hwnd] := true
@@ -754,7 +782,12 @@ Arrange(desk, screens, windows, adopt := false, elsewhere := false) {
         }
         covered := CoveredScreens(screens, desk)
     }
+    evicted := Evict(screens, groups)
+    if (even) {
+        EvenOut(screens, groups)
+    }
     noRoom := PlaceNewcomers(desk, screens, groups, windows, adopt, covered)
+    noRoom.evicted := evicted
     for screen in screens {
         group := groups[screen.key]
         if (covered.Has(screen.key)) {
@@ -819,6 +852,66 @@ GroupsOf(desk, screens, present) {
     return groups
 }
 
+; A strip is a column on a landscape screen, or a row on a portrait one. Only columns can hold more than one window.
+; Returns the strips of a screen: [[window]]
+StripsOf(group) {
+    strips := []
+    for i, hwnd in group {
+        if (i = 1 || places[hwnd].order != places[group[i - 1]].order) {
+            strips.Push([])
+        }
+        strips[strips.Length].Push(hwnd)
+    }
+    return strips
+}
+
+; Is there room for one more column or row? When windows are divided, a portrait screen takes any number of rows.
+CanAddStrip(screen, strips) => strips.Length < screen.cap || (whenFull = "divide" && !screen.across)
+
+; When windows are not to be divided any more, those that share a column or are in one too many lose their place. Returns
+; whether there were any.
+Evict(screens, groups) {
+    evicted := false
+    if (whenFull = "divide") {
+        return false
+    }
+    for screen in screens {
+        stay := []
+        for i, strip in StripsOf(groups[screen.key]) {
+            for j, hwnd in strip {
+                if (i <= screen.cap && j = 1) {
+                    stay.Push(hwnd)
+                } else {
+                    places.Delete(hwnd)
+                    evicted := true
+                }
+            }
+        }
+        groups[screen.key] := stay
+    }
+    return evicted
+}
+
+; Gives every column of a landscape screen the same number of windows, or one more in the last ones, in the same order
+EvenOut(screens, groups) {
+    for screen in screens {
+        group := groups[screen.key]
+        if (!screen.across || group.Length <= StripsOf(group).Length) {
+            continue
+        }
+        columns := Min(group.Length, screen.cap)
+        at := 0
+        Loop columns {
+            order := NextOrder()
+            Loop group.Length // columns + (A_Index > columns - Mod(group.Length, columns)) {
+                place := places[group[++at]]
+                place.order := order
+                place.part := NextOrder()
+            }
+        }
+    }
+}
+
 ; Finds a place for the windows that are not in the grid yet
 PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
     newcomers := []
@@ -830,28 +923,24 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
     }
     if (adopt) {
         newcomers := ByPosition(newcomers, screens)
+        standing := SpotsAsTheyStand(newcomers, screens)
     }
 
     undecided := []
     for hwnd in newcomers {
         place := places.Get(hwnd, 0)
-        key := ""
+        spot := 0
         if (place && place.desk = desk) {
-            key := place.screen          ; It is back
-            order := place.order
-        } else {
-            order := NextOrder()
-            if (adopt) {
-                key := ScreenOf(hwnd, screens).key
-            } else if (landed && landed.hwnd = hwnd) {
-                key := ScreenAt(screens, landed.x, landed.y).key
-            } else if (IsMaximized(hwnd)) {
-                Unmaximize(hwnd)         ; It opened that way because it was closed that way
-            }
+            spot := {key: place.screen, order: place.order, part: place.part}    ; It is back
+        } else if (adopt) {
+            spot := standing[hwnd]
+        } else if (landed && landed.hwnd = hwnd) {
+            spot := FindRoom([ScreenAt(screens, landed.x, landed.y)], groups, Map())
+        } else if (IsMaximized(hwnd)) {
+            Unmaximize(hwnd)    ; It opened that way because it was closed that way
         }
-        screen := ScreenByKey(screens, key)
-        if (screen && groups[key].Length < screen.cap) {
-            Join(hwnd, desk, key, order, groups, !adopt && !place)
+        if (spot && HasRoom(spot, screens, groups)) {
+            Join(hwnd, desk, spot, groups, !adopt && !place)
         } else {
             undecided.Push(hwnd)
         }
@@ -859,9 +948,8 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
 
     noRoom := []
     for hwnd in undecided {
-        screen := FindRoom(screens, groups, covered)
-        if (screen) {
-            Join(hwnd, desk, screen.key, NextOrder(), groups, !adopt)
+        if (spot := FindRoom(screens, groups, covered)) {
+            Join(hwnd, desk, spot, groups, !adopt)
         } else if (!IsMaximized(hwnd)) {    ; A maximized window needs no tile until it is restored
             noRoom.Push(hwnd)
         }
@@ -869,35 +957,82 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
     return noRoom
 }
 
-Join(hwnd, desk, key, order, groups, opened) {
+; Can a window go to this spot? It may have been taken while the window was away.
+HasRoom(spot, screens, groups) {
+    screen := ScreenByKey(screens, spot.key)
+    if (!screen) {
+        return false
+    }
+    strips := StripsOf(groups[spot.key])
+    for strip in strips {
+        if (places[strip[1]].order = spot.order) {
+            return whenFull = "divide" && screen.across
+        }
+    }
+    return CanAddStrip(screen, strips)
+}
+
+Join(hwnd, desk, spot, groups, opened) {
     if (desk = Desktops.CurrentId() && IsExpected(hwnd) && !Quiet()) {
         Sys.Activate(hwnd)
     }
-    places[hwnd] := {desk: desk, screen: key, order: order, here: true, target: 0, rest: 0, sent: 0, sentAt: 0, sentFrom: 0
-        , cloakedAt: 0, restoring: IsMaximized(hwnd) && opened, coveredOn: ""}
-    AddInOrder(groups[key], hwnd)
+    places[hwnd] := {desk: desk, screen: spot.key, order: spot.order, part: spot.HasOwnProp("part") ? spot.part : NextOrder()
+        , here: true, target: 0, rest: 0, sent: 0, sentAt: 0, sentFrom: 0, cloakedAt: 0
+       , restoring: IsMaximized(hwnd) && opened, coveredOn: ""}
+    AddInOrder(groups[spot.key], hwnd)
     if (waiting.Has(hwnd)) {
         waiting.Delete(hwnd)
     }
 }
 
-; The first screen with room. One that a full-screen program covers is the last choice.
+; Where a new window goes: {key, order}, or 0. First into a column or row of its own; after that, if windows are to be
+; divided, where it gets the most space. A screen that a full-screen program covers is the last choice.
 FindRoom(screens, groups, covered) {
-    behind := 0
-    for screen in screens {
-        if (groups[screen.key].Length < screen.cap) {
-            if (!covered.Has(screen.key)) {
-                return screen
+    for behind in [0, 1] {
+        most := 0
+        best := 0
+        for screen in screens {
+            if (covered.Has(screen.key) != behind) {
+                continue
             }
-            behind := screen
+            strips := StripsOf(groups[screen.key])
+            if (strips.Length < screen.cap) {
+                return {key: screen.key, order: NextOrder()}
+            }
+            if (whenFull != "divide") {
+                continue
+            }
+            if (!screen.across) {
+                space := screen.w * screen.h / (strips.Length + 1)
+                if (space >= most) {
+                    most := space
+                    best := {key: screen.key, order: NextOrder()}
+                }
+                continue
+            }
+            for strip in strips {
+                space := screen.w / strips.Length * screen.h / (strip.Length + 1)
+                if (space >= most) {    ; Of equal ones the last, so that the first column stays whole the longest
+                    most := space
+                    best := {key: screen.key, order: places[strip[1]].order}
+                }
+            }
+        }
+        if (best) {
+            return best
         }
     }
-    return behind
+    return 0
 }
 
 AddInOrder(group, hwnd) {
     at := 1
-    while (at <= group.Length && places[group[at]].order <= places[hwnd].order) {
+    mine := places[hwnd]
+    while (at <= group.Length) {
+        other := places[group[at]]
+        if (other.order > mine.order || (other.order = mine.order && other.part > mine.part)) {
+            break
+        }
         at += 1
     }
     group.InsertAt(at, hwnd)
@@ -925,29 +1060,117 @@ ByPosition(windows, screens) {
     return sorted
 }
 
+; The place each window has now, judged by where it stands: window -> {key, order, part}. Windows that stand on top of each
+; other without overlapping share a column. Expects them sorted by position.
+SpotsAsTheyStand(windows, screens) {
+    spots := Map()
+    columns := []
+    for hwnd in windows {
+        screen := ScreenOf(hwnd, screens)
+        rect := VisibleRect(hwnd)
+        column := 0
+        if (whenFull = "divide" && screen.across && rect && !IsMaximized(hwnd)) {
+            for other in columns {
+                if (other.key = screen.key && IsStacked(rect, other.rects)) {
+                    column := other
+                }
+            }
+        }
+        if (!column) {
+            column := {key: screen.key, order: NextOrder(), windows: [], rects: []}
+            columns.Push(column)
+        }
+        at := 1
+        while (rect && at <= column.rects.Length && column.rects[at].y <= rect.y) {
+            at += 1
+        }
+        column.windows.InsertAt(at, hwnd)
+        column.rects.InsertAt(at, rect || {x: 0, y: 0, w: 0, h: 0})
+    }
+    for column in columns {
+        for hwnd in column.windows {
+            spots[hwnd] := {key: column.key, order: column.order, part: NextOrder()}
+        }
+    }
+    return spots
+}
+
+; Does a window stand above or below these, in the same column?
+IsStacked(rect, others) {
+    for other in others {
+        if (Abs(rect.x - other.x) > 40 || Abs(rect.w - other.w) > 80 || (rect.y < other.y + other.h - 4 && other.y < rect.y + rect.h - 4)) {
+            return false
+        }
+    }
+    return true
+}
+
 ; The tiles for the windows on a screen. Worked out again only when the windows, their shares or the screen have
 ; changed, because every window is asked for its smallest size.
 TilesFor(desk, screen, group) {
     key := desk "|" screen.key
-    if (!shares.Has(key) || shares[key].Length != group.Length) {
-        shares[key] := []
-        Loop group.Length {
-            shares[key].Push(1)
-        }
-    }
+    strips := StripsOf(group)
+    widths := SharesOf(key, strips.Length)
     of := Format("{},{},{},{}", screen.x, screen.y, screen.w, screen.h)
-    for i, hwnd in group {
-        of .= "|" hwnd "*" shares[key][i]
+    for i, strip in strips {
+        of .= "/" widths[i]
+        for j, hwnd in strip {
+            of .= "|" hwnd "*" SharesOf(key "|" places[strip[1]].order, strip.Length)[j]
+        }
     }
     if (!layouts.Has(key) || layouts[key].of != of) {
-        smallest := []
-        for hwnd in group {
-            size := group.Length > 1 ? SmallestSize(hwnd) : {w: 0, h: 0}
-            smallest.Push(screen.across ? size.w : size.h)
+        alone := group.Length = 1
+        along := []      ; The smallest width of each column, or height of each row
+        inside := []     ; For each of them, the smallest height of its windows
+        for strip in strips {
+            least := 0
+            heights := []
+            for hwnd in strip {
+                size := alone ? {w: 0, h: 0} : SmallestSize(hwnd)
+                least := Max(least, screen.across ? size.w : size.h)
+                heights.Push(size.h)
+            }
+            along.Push(least)
+            inside.Push(heights)
         }
-        layouts[key] := {of: of, tiles: TileRects(screen, shares[key], smallest, GAP_PX)}
+        tiles := []
+        for i, bar in TileRects(screen, widths, along, GAP_PX) {
+            if (strips[i].Length = 1) {
+                tiles.Push(bar)
+            } else {
+                tiles.Push(Divide(bar, SharesOf(key "|" places[strips[i][1]].order, strips[i].Length), inside[i], GAP_PX)*)
+            }
+        }
+        layouts[key] := {of: of, tiles: tiles}
     }
     return layouts[key].tiles
+}
+
+; How a length is shared: equally, unless a window has been resized by hand and their number is still the same
+SharesOf(key, count) {
+    if (shares.Has(key)) {
+        if (shares[key].Length = count) {
+            return shares[key]
+        }
+        shares.Delete(key)
+    }
+    equal := []
+    Loop count {
+        equal.Push(1)
+    }
+    return equal
+}
+
+ForgetShares(desk) {
+    mine := []
+    for key in shares {
+        if (InStr(key, desk "|") = 1) {
+            mine.Push(key)
+        }
+    }
+    for key in mine {
+        shares.Delete(key)
+    }
 }
 
 ; Brings a window to its tile and keeps it there. An app that insists on its own size or place gets its way after a few
@@ -1069,7 +1292,7 @@ FollowTheUser(desk, screens, groups) {
             return TakePlaceAlong(hwnd, desk, screens, groups)
         }
         if (Sys.IsSnapped(hwnd)) {    ; Windows has put it somewhere else than where the pointer is
-            SnapPoint(rect, screens, &x, &y)
+            SnapPoint(rect, places[hwnd].target, screens, &x, &y)
             done.x := x
             done.y := y
         }
@@ -1097,7 +1320,7 @@ FollowTheUser(desk, screens, groups) {
     x := rect.x + rect.w // 2
     y := rect.y + rect.h // 2
     if (Sys.IsSnapped(hwnd)) {
-        SnapPoint(rect, screens, &x, &y)
+        SnapPoint(rect, place.target, screens, &x, &y)
     } else if (ScreenAt(screens, x, y).key = place.screen) {
         return false
     }
@@ -1107,13 +1330,18 @@ FollowTheUser(desk, screens, groups) {
 }
 
 ; Which tile a snapped window is meant for: the one in its middle. On a portrait screen, Win+Left and Win+Right give a
-; window the left or right half at full height. That means the top and the bottom tile there.
-SnapPoint(rect, screens, &x, &y) {
+; window the left or right half at full height. That means the top and the bottom tile there. In a divided column, it stays
+; at the height it had.
+SnapPoint(rect, tile, screens, &x, &y) {
     x := rect.x + rect.w // 2
     y := rect.y + rect.h // 2
     screen := ScreenAt(screens, x, y)
-    if (!screen.across && rect.h > screen.h * 0.75) {
-        y := x < screen.x + screen.w // 2 ? screen.y : screen.y + screen.h - 1
+    if (rect.h > screen.h * 0.75) {
+        if (!screen.across) {
+            y := x < screen.x + screen.w // 2 ? screen.y : screen.y + screen.h - 1
+        } else if (tile) {
+            y := tile.y + tile.h // 2
+        }
     }
 }
 
@@ -1135,80 +1363,124 @@ IsResize(from, to) {
     return sameX && sameY
 }
 
-; Gives a window the tile at a point. On its own screen, or on one that is full, it swaps with the window there.
+; Gives a window the tile at a point. On its own screen, or on one without room, it swaps with the window there.
 MoveInGrid(hwnd, x, y, desk, screens, groups) {
     place := places[hwnd]
     screen := ScreenAt(screens, x, y)
     group := groups[screen.key]
-    at := TileAt(layouts.Get(desk "|" screen.key, 0), group, screen, x, y)
-    if (screen.key = place.screen || group.Length >= screen.cap) {
+    layout := layouts.Get(desk "|" screen.key, 0)
+    at := TileAt(layout, group, x, y)
+    strips := StripsOf(group)
+    free := CanAddStrip(screen, strips)
+    if (screen.key = place.screen || (!free && whenFull != "divide")) {
         other := places[group[at]]
-        order := place.order, key := place.screen
-        place.order := other.order, place.screen := other.screen
-        other.order := order, other.screen := key
+        for name in ["screen", "order", "part"] {
+            mine := place.%name%
+            place.%name% := other.%name%
+            other.%name% := mine
+        }
         return true
     }
 
     place.screen := screen.key
     place.order := NextOrder()
-    layout := layouts.Get(desk "|" screen.key, 0)
-    if (layout && at && at <= layout.tiles.Length) {
-        tile := layout.tiles[at]
-        if (screen.across ? x > tile.x + tile.w // 2 : y > tile.y + tile.h // 2) {
-            at += 1    ; Past the middle of that window, so behind it
+    place.part := NextOrder()
+    if (!at) {
+        return true    ; Nothing else is there
+    }
+    other := places[group[at]]
+    tile := layout && at <= layout.tiles.Length ? layout.tiles[at] : 0
+    if (free) {
+        ; Before or behind the window at that point, in a column or row of its own
+        past := tile && (screen.across ? x > tile.x + tile.w // 2 : y > tile.y + tile.h // 2)
+        orders := []
+        for strip in strips {
+            orders.Push(places[strip[1]].order)
         }
-        if (at <= group.Length) {
-            after := places[group[at]].order
-            place.order := at > 1 ? (places[group[at - 1]].order + after) / 2 : after - 0.5
+        place.order := tile ? NumberAt(orders, IndexOf(orders, other.order) + past) : place.order
+    } else {
+        ; Above or below it, in the same column
+        place.order := other.order
+        parts := []
+        for member in group {
+            if (member != hwnd && places[member].order = other.order) {
+                parts.Push(places[member].part)
+            }
         }
+        place.part := NumberAt(parts, IndexOf(parts, other.part) + (tile && y > tile.y + tile.h // 2))
     }
     return true
 }
 
-; The number of the window whose tile contains a point
-TileAt(layout, group, screen, x, y) {
-    if (layout && layout.tiles.Length = group.Length) {
-        for i, tile in layout.tiles {
-            if (screen.across ? x < tile.x + tile.w : y < tile.y + tile.h) {
-                return i
-            }
-        }
+; A number that comes at this position among sorted numbers
+NumberAt(numbers, at) {
+    if (at > numbers.Length) {
+        return NextOrder()
     }
-    return group.Length
+    return at > 1 ? (numbers[at - 1] + numbers[at]) / 2 : numbers[1] - 0.5
 }
 
-; The user has resized a window: its neighbors take up the difference
-ShareOut(hwnd, rect, desk, screens, groups) {
-    static LEAST := 100
+IndexOf(list, item) {
+    for i, entry in list {
+        if (entry = item) {
+            return i
+        }
+    }
+    return 0
+}
 
+; The number of the window whose tile is at a point, or nearest to it. 0 if there are none.
+TileAt(layout, group, x, y) => layout && layout.tiles.Length = group.Length ? Nearest(layout.tiles, x, y) : group.Length
+
+; The user has resized a window: its neighbors take up the difference, beside it as well as above and below
+ShareOut(hwnd, rect, desk, screens, groups) {
     screen := ScreenByKey(screens, places[hwnd].screen)
     key := desk "|" screen.key
     group := groups[screen.key]
     if (group.Length < 2 || !layouts.Has(key) || layouts[key].tiles.Length != group.Length) {
         return false
     }
+    tile := layouts[key].tiles[IndexOf(group, hwnd)]
+    left := rect.x - tile.x
+    right := rect.x + rect.w - tile.x - tile.w
+    top := rect.y - tile.y
+    bottom := rect.y + rect.h - tile.y - tile.h
+
     sizes := []
-    at := 0
-    for i, tile in layouts[key].tiles {
-        sizes.Push(screen.across ? tile.w : tile.h)
-        if (group[i] = hwnd) {
-            at := i
-            start := screen.across ? rect.x - tile.x : rect.y - tile.y
-            end := screen.across ? rect.x + rect.w - tile.x - tile.w : rect.y + rect.h - tile.y - tile.h
+    first := 1    ; The number of the strip's first window in the group
+    for i, strip in StripsOf(group) {
+        sizes.Push(screen.across ? layouts[key].tiles[first].w : layouts[key].tiles[first].h)
+        if (places[strip[1]].order = places[hwnd].order) {
+            mine := i
+            if (strip.Length > 1) {
+                heights := []
+                for j in strip {
+                    heights.Push(layouts[key].tiles[first + A_Index - 1].h)
+                }
+                shares[key "|" places[hwnd].order] := MoveEdges(heights, IndexOf(strip, hwnd), top, bottom)
+            }
         }
+        first += strip.Length
     }
+    shares[key] := screen.across ? MoveEdges(sizes, mine, left, right) : MoveEdges(sizes, mine, top, bottom)
+    return true
+}
+
+; Moves the edges of one part by so many pixels. Its neighbors give or get them, but everyone keeps at least 100.
+MoveEdges(sizes, at, start, end) {
+    static LEAST := 100
+
     if (at > 1) {
         start := Max(LEAST - sizes[at - 1], Min(start, sizes[at] - LEAST))
         sizes[at - 1] += start
         sizes[at] -= start
     }
-    if (at < group.Length) {
+    if (at < sizes.Length) {
         end := Max(LEAST - sizes[at], Min(end, sizes[at + 1] - LEAST))
         sizes[at] += end
         sizes[at + 1] -= end
     }
-    shares[key] := sizes
-    return true
+    return sizes
 }
 
 ; =========================
@@ -1421,6 +1693,15 @@ TileRects(screen, weights, mins, gap := 0) {
     return rects
 }
 
+; Divides a column between the windows in it, from top to bottom
+Divide(column, weights, mins, gap := 0) {
+    tiles := []
+    for part in Split(column.h + gap * 2, weights, mins, gap) {
+        tiles.Push({x: column.x, y: column.y - gap + part.at, w: column.w, h: part.size})
+    }
+    return tiles
+}
+
 ; =========================
 ; SCREENS
 ; =========================
@@ -1457,16 +1738,19 @@ GetScreens(fresh := false) {
 }
 
 ; The screen that contains a point, or the nearest one
-ScreenAt(screens, x, y) {
+ScreenAt(screens, x, y) => screens.Length ? screens[Nearest(screens, x, y)] : 0
+
+; The number of the rectangle that contains a point, or is nearest to it
+Nearest(rects, x, y) {
     nearest := 0
-    best := 0
-    for screen in screens {
-        dx := Max(screen.x - x, 0, x - (screen.x + screen.w - 1))
-        dy := Max(screen.y - y, 0, y - (screen.y + screen.h - 1))
+    least := 0
+    for i, rect in rects {
+        dx := Max(rect.x - x, 0, x - (rect.x + rect.w - 1))
+        dy := Max(rect.y - y, 0, y - (rect.y + rect.h - 1))
         distance := dx * dx + dy * dy
-        if (!nearest || distance < best) {
-            nearest := screen
-            best := distance
+        if (!nearest || distance < least) {
+            nearest := i
+            least := distance
         }
     }
     return nearest
@@ -2239,7 +2523,8 @@ IsSameApp(what, other) {
 
 ; The icon in the taskbar and its menu
 class Tray {
-    static PAUSE := "Pause tiling`tCtrl+Win+P"
+    static PAUSE := "Pause tiling`tCtrl+Win+P", NEXT := "Use the next desktop", DIVIDE := "Keep dividing this desktop"
+    static full := Menu()    ; What happens when every tile is taken
 
     static SetUp() {
         static MSGFLT_ALLOW := 1
@@ -2248,6 +2533,9 @@ class Tray {
         menu.Delete()
         menu.Add(this.PAUSE, TogglePause)
         menu.Add("Re-tile this desktop`tCtrl+Win+R", Retile)
+        this.full.Add(this.NEXT, (*) => SetWhenFull("next desktop"), "Radio")
+        this.full.Add(this.DIVIDE, (*) => SetWhenFull("divide"), "Radio")
+        menu.Add("When a desktop is full", this.full)
         menu.Add()
         menu.Add("Shortcuts", (*) => ShortcutWindow.Open())
         menu.Add("Reload", (*) => Reload())
@@ -2266,7 +2554,9 @@ class Tray {
         } else {
             A_TrayMenu.Uncheck(this.PAUSE)
         }
-        A_IconTip := paused ? "AutoTiler (paused)" : "AutoTiler"
+        this.full.Uncheck(whenFull = "divide" ? this.NEXT : this.DIVIDE)
+        this.full.Check(whenFull = "divide" ? this.DIVIDE : this.NEXT)
+        A_IconTip := "AutoTiler " VERSION (paused ? " (paused)" : "")
         icon := DrawIcon(paused)
         TraySetIcon("HICON:*" icon,, true)    ; * makes a copy
         DllCall("DestroyIcon", "Ptr", icon)
@@ -2333,6 +2623,7 @@ Main() {
     UsePixels()
     WinWait("ahk_class Shell_TrayWnd",, 60)    ; At sign-in, Windows Explorer may not be ready yet
     Desktops.Load()
+    LoadSettings()
     Tray.SetUp()
     for shortcut in SHORTCUTS {
         Hotkey(shortcut.key, shortcut.run)
