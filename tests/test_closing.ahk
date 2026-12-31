@@ -29,6 +29,7 @@ Test("if AutoHotkey did not wait for the answer, the click closes nothing", Answ
 Test("the mouse is watched only while that is needed: not during a game, and not when this is switched off", Watching)
 Test("a press that never ended, because a game came in between, is forgotten", Interrupted)
 Test("switching it off is remembered", Remembered)
+Test("the tray menu shows what is switched on, and its items work", TrayMenu)
 Finish()
 
 ; ---------------------------------------------------------------- windows with tabs in their title bar
@@ -309,6 +310,32 @@ Interrupted() {
     GuiFromHwnd(playing).Hide(), Fake.active := a, WatchMiddleButton()
     OnMiddleUp(), Sleep(100)
     Expect(IsOpen(a), true)
+}
+
+TrayMenu() {
+    static MF_BYPOSITION := 0x400, WM_COMMAND := 0x111, CLOSES := "Close windows with a middle click", PAUSE := "Pause tiling"
+    Tray.DefineProp("Update", {Call: RealTrayUpdate}), Tray.SetUp()
+    Find(text) {    ; Position of the item whose text starts like this
+        Loop DllCall("GetMenuItemCount", "Ptr", A_TrayMenu.Handle) {
+            label := Buffer(200, 0), DllCall("GetMenuStringW", "Ptr", A_TrayMenu.Handle, "UInt", A_Index - 1, "Ptr", label, "Int", 99, "UInt", MF_BYPOSITION)
+            if (InStr(StrGet(label), text) = 1) {
+                return A_Index - 1
+            }
+        }
+        return -1
+    }
+    IsChecked(text) => (DllCall("GetMenuState", "Ptr", A_TrayMenu.Handle, "UInt", Find(text), "UInt", MF_BYPOSITION, "UInt") & 8) != 0
+    Click(text) => (PostMessage(WM_COMMAND, DllCall("GetMenuItemID", "Ptr", A_TrayMenu.Handle, "Int", Find(text), "UInt"),, A_ScriptHwnd), Sleep(100))
+    Expect(IsChecked(CLOSES) " " IsChecked(PAUSE), "1 0", "at first")
+    Click(CLOSES)
+    Expect(middleCloses " " IsChecked(CLOSES), "0 0", "after a click on it")
+    Click(CLOSES)
+    Expect(middleCloses " " IsChecked(CLOSES), "1 1", "after another one")
+    Click(PAUSE)
+    Expect(paused " " IsChecked(PAUSE) " " IsChecked(CLOSES), "1 1 1", "paused")
+    Click(PAUSE)
+    Expect(paused " " IsChecked(PAUSE), "0 0", "resumed")
+    Tray.DefineProp("Update", {Call: (this) => 0})
 }
 
 Remembered() {

@@ -337,6 +337,7 @@ MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
 Replace(Sys, {Activate: (this, hwnd) => DllCall("IsWindow", "Ptr", hwnd) && Fake.Do("activate " WinGetTitle(hwnd))})
 RealDraw := Notice.GetOwnPropDesc("Draw").Call
 Replace(Notice, {Draw: (this, text, screen) => (Fake.saidOn := screen.key, Fake.Do("say " text))})
+RealTrayUpdate := Tray.GetOwnPropDesc("Update").Call
 Replace(Tray, {Update: (this) => 0})
 
 ; Everything the tiler did to the session so far, in order
