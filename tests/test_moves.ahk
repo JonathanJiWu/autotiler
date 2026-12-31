@@ -32,6 +32,7 @@ Test("a drop counts even if the tiler looks just before Windows reports it", Loo
 Test("a drag that has only just begun is not taken for finished", LookAtTheStart)
 Test("a window that closes while you drag it does not stop the tiler", ClosedWhileDragging)
 Test("nothing moves while you are dragging", CalmWhileDragging)
+Test("a drag is noticed whatever Windows leaves in the unused half of its numbers", UnusedHalf)
 Finish()
 
 DropSwaps() {
@@ -299,4 +300,19 @@ CalmWhileDragging() {
     OnMoveSize(0xB, a), Settle()
     Expect(At(b) != before, true, "B makes room afterwards")
     Sys.DefineProp("IsBeingMoved", {Call: (this, hwnd) => Fake.moving = hwnd})
+}
+
+UnusedHalf() {
+    a := Open("A"), b := Open("B")
+    Settle()
+    Fake.moving := a
+    OnWindowEvent(0, 0xA, a, 0, 7 << 32, 0, 0)    ; The part of the window is 0. Windows writes only the lower 32 bits of it
+    Expect(dragged != 0, true, "the start of a drag is noticed")
+    WinMove(700, 300,,, a), Fake.pointer := {x: 1900, y: 700}, Fake.moving := 0
+    OnWindowEvent(0, (5 << 32) | 0xB, a, 3 << 32, 7 << 32, 0, 0)
+    Expect(dragged, 0, "its end as well")
+    Settle()
+    Expect(At(a) At(b), RIGHT LEFT)
+    OnWindowEvent(0, 0xA, a, 0, 1, 0, 0)
+    Expect(dragged, 0, "a part of the window does not count")
 }
