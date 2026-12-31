@@ -36,7 +36,7 @@ $publishes = "#!/bin/sh`ngit tag v1.1.0 main 2>/dev/null || true`n"
 Set-Content "$root\bin\gh.ps1" @'
 Add-Content $env:GH_LOG ($args -join ' ')
 if ($args[1] -eq 'view') { exit [int]($args[2] -ne $env:GH_OUT) }
-Copy-Item $args[$args.IndexOf('--notes-file') + 1] "$env:GH_LOG.notes"; exit [int]$env:GH_FAILS
+$input | Set-Content "$env:GH_LOG.notes"; exit [int]$env:GH_FAILS
 '@
 
 Test 'a new version is tested and pushed, and it says when GitHub has published it' {
@@ -92,7 +92,7 @@ function Asked { if (Test-Path $env:GH_LOG) { Get-Content $env:GH_LOG } }
 Test 'GitHub publishes the new version with the script and with what is new' {
     $env:GH_LOG = "$root\$number\log"; $env:GH_OUT = 'v1.0.0'; OnPush
     Expect $code 0 "exit code ($said)"
-    Expect ((Asked)[-1] -replace '--notes-file .*') 'release create v1.1.0 AutoTiler.ahk --target abc123 --title AutoTiler 1.1.0 ' 'what gh is asked'
+    Expect (Asked)[-1] 'release create v1.1.0 AutoTiler.ahk --target abc123 --title AutoTiler 1.1.0 --notes-file -' 'what gh is asked'
     Expect ((Get-Content "$env:GH_LOG.notes" -Raw).Trim() -replace "`r") "- **Something new**`n- And more" 'the text of the release'
 }
 Test 'GitHub publishes nothing when the version is out already' {
