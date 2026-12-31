@@ -268,6 +268,7 @@ Forget() {
     waiting.Clear()
     visited.Clear()
     global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0, landed := 0, whenFull := "next desktop"
+    global middleCloses := true, pressed := 0, lastClick := {at: 0, scrolling: 0}
 }
 
 ; The tiles on the user's screens
@@ -316,6 +317,14 @@ Stretch(hwnd, x, y, w, h) {
     Settle()
 }
 
+; Presses the middle button at a point and lets it go there or somewhere else, the way AutoHotkey reports it
+MiddleClick(x, y, toX := x, toY := y) {
+    Fake.pointer := {x: x, y: y}
+    LookUnderPointer(), OnMiddleDown()
+    Fake.pointer := {x: toX, y: toY}
+    OnMiddleUp()
+}
+
 ; Moves the active window with a keyboard shortcut of Windows, such as Win+Shift+Right
 MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
     Fake.active := hwnd
@@ -328,6 +337,7 @@ MoveByKeyboard(hwnd, x, y, w, h, snapped := false) {
 Replace(Sys, {Activate: (this, hwnd) => DllCall("IsWindow", "Ptr", hwnd) && Fake.Do("activate " WinGetTitle(hwnd))})
 RealDraw := Notice.GetOwnPropDesc("Draw").Call
 Replace(Notice, {Draw: (this, text, screen) => (Fake.saidOn := screen.key, Fake.Do("say " text))})
+RealTrayUpdate := Tray.GetOwnPropDesc("Update").Call
 Replace(Tray, {Update: (this) => 0})
 
 ; Everything the tiler did to the session so far, in order
