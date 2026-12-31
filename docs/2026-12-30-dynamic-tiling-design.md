@@ -106,6 +106,7 @@ Added on 2026-12-30 at the user's request for "an easy way to add new shortcuts"
 Added on 2026-12-31. A middle click on a title bar does what a click on the X does. Inside a window the button stays with the program: middle clicks there open links, close tabs, start scrolling, paste or turn a model.
 
 - **What counts as the title bar** is what the window itself says (`WM_NCHITTEST`), so an empty place beside the tabs counts and a tab does not. Windows is asked the way it handles a real click, from the innermost window outwards. `WindowFromPoint` alone misses the tabs of Windows Terminal, and the window around them calls every place its title bar.
+- **Store apps** answer for themselves too. Some only have a title bar beside their buttons.
 - **Only the top 44 pixels count.** Firefox also calls the empty places beside the address bar and the bookmarks a title bar, and a near miss there would close the browser.
 - **The top edge** belongs to what is just below it, so the pointer can be thrown against the top of the screen.
 - **Where Frameless has removed a title bar,** the menu bar or the top 27 pixels count, unless the program draws a title bar of its own.
@@ -130,6 +131,7 @@ What was decided along the way, and what it costs if it turns out to be wrong.
 | A middle click closes nothing in the first 0.7 seconds after another one. Without that, closing tabs quickly at the same place would end with the whole window, and a double click would also close the neighbor that spreads out under the pointer | You have to wait a moment before you close the next window |
 | After a middle click inside a window, the next one on its title bar closes nothing for 10 seconds, because it may only end automatic scrolling | A second click is needed if you were not scrolling |
 | The button closes a window only on its title bar, not everywhere in it | A window needs a more exact click. Everywhere would break links, tabs, scrolling and Blender |
+| A release starts with a push of `main` that has a new version number. The tests run on this PC before the push, because GitHub's machines have neither these screens nor Frameless | A push that bypasses `release.ps1` is published without tests |
 | Everything in `C:\games` and in Steam folders counts as a game, except the programs in `NOT_GAMES` | A normal program from there is not tiled until it is added to that list |
 
 Not tested, because it needs a real desktop session: the actual Win+Arrow keys with Windows' snap suggestions, start at sign-in, and an Explorer restart.

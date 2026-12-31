@@ -1,6 +1,6 @@
 # Runs the tiler's tests at the same time, each file on its own invisible Windows desktop, so nothing on screen moves.
-#   pwsh -File run.ps1                      all tests
-#   pwsh -File run.ps1 -Only layout,moves   only test_layout.ahk and test_moves.ahk
+#   pwsh -File run.ps1                        all tests
+#   pwsh -File run.ps1 -Only layout,release   only test_layout.ahk and test_release.ps1
 # Exit code 1 if anything fails. Only ever stops what it or its tests have started.
 param([string]$Only = '', [int]$TimeoutSec = 40, [string]$Exe = 'C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe')
 Add-Type -TypeDefinition @'
@@ -50,16 +50,16 @@ public static class InvisibleDesktop {
 }
 '@
 $names = $Only -split ',' | Where-Object { $_ }
-$files = @(Get-ChildItem $PSScriptRoot -Filter 'test_*.ahk' | Where-Object { -not $names -or $names -contains ($_.BaseName -replace '^test_') } | Sort-Object Name)
+$files = @(Get-ChildItem $PSScriptRoot -Include 'test_*.ahk', 'test_*.ps1' -Recurse -Depth 0 | Where-Object { -not $names -or $names -contains ($_.BaseName -replace '^test_') } | Sort-Object Name)
 if (-not $files) { "No tests match '$Only'"; exit 1 }
 
-# A script that does not load would show an error box, so check that first, all at once
-$checks = foreach ($f in $files) {
+# A script that does not load would show an error box, so check that first, all at once. PowerShell shows none.
+$checks = foreach ($f in $files | Where-Object Extension -eq .ahk) {
   $p = [Diagnostics.ProcessStartInfo]::new($Exe, "/ErrorStdOut=UTF-8 /validate `"$($f.FullName)`"")
   $p.RedirectStandardOutput = $p.RedirectStandardError = $p.CreateNoWindow = $true; $p.UseShellExecute = $false; $p.StandardOutputEncoding = $p.StandardErrorEncoding = [Text.Encoding]::UTF8
   $x = [Diagnostics.Process]::Start($p); [pscustomobject]@{ File = $f; Process = $x; Out = $x.StandardOutput.ReadToEndAsync(); Err = $x.StandardError.ReadToEndAsync() }
 }
-$failed = 0; $passed = 0; $run = @()
+$failed = 0; $passed = 0; $run = @($files | Where-Object Extension -eq .ps1)
 foreach ($c in $checks) {
   if (-not $c.Process.WaitForExit(15000)) { $c.Process.Kill(); "$($c.File.BaseName): FAILED, the syntax check hung"; $failed++; continue }
   $text = ($c.Out.Result + $c.Err.Result).Trim()
@@ -67,7 +67,10 @@ foreach ($c in $checks) {
 }
 if ($run) {
   $out = $run | ForEach-Object { Join-Path ([IO.Path]::GetTempPath()) "AutoTilerTest_$PID`_$($_.BaseName).txt" }
-  $cmds = for ($i = 0; $i -lt $run.Count; $i++) { "`"$Exe`" /ErrorStdOut=UTF-8 `"$($run[$i].FullName)`" `"$(@($out)[$i])`"" }
+  $cmds = for ($i = 0; $i -lt $run.Count; $i++) {
+    $with = if ($run[$i].Extension -eq '.ps1') { 'pwsh -NoProfile -File' } else { "`"$Exe`" /ErrorStdOut=UTF-8" }
+    "$with `"$($run[$i].FullName)`" `"$(@($out)[$i])`""
+  }
   $results = [InvisibleDesktop]::RunAll([string[]]@($cmds), $PSScriptRoot, $TimeoutSec * 1000)
   for ($i = 0; $i -lt $run.Count; $i++) {
     $lines = @(if (Test-Path @($out)[$i]) { Get-Content @($out)[$i] -Encoding utf8; Remove-Item @($out)[$i] })
