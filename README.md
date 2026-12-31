@@ -25,6 +25,7 @@ Click a title bar with the middle mouse button to close the window, the way you 
 
 - **Everywhere else** the button does what it always did: on tabs and links, inside windows and in games.
 - **No title bar?** If [Frameless](https://github.com/JonathanJiWu/frameless-windows) has removed it, click where it was: on the menu bar, or on the top 27 pixels of a window without one.
+- **Store apps** such as Settings may only have a title bar next to their buttons, at the top right.
 - **Nothing closes by accident:** a click less than 0.7 seconds after another one closes nothing. So closing several tabs quickly never takes the window along, and a double click never closes two windows. A click that only ends automatic scrolling closes nothing either.
 
 To switch it off, right-click the tray icon and click **Close windows with a middle click**.
@@ -57,6 +58,13 @@ The number of columns and rows, the gap between windows, and the lists of progra
 ## Tests
 
 `pwsh -File tests\run.ps1` runs them all in about half a minute. They work on invisible desktops, so nothing on the screen moves. One of them also checks the tiler beside [Frameless](https://github.com/JonathanJiWu/frameless-windows), if that is on the PC.
+
+## Releasing
+
+1. Raise `VERSION` in `AutoTiler.ahk`, write at the top of [CHANGELOG.md](CHANGELOG.md) what is new, and commit both on `main`.
+2. Run `pwsh -File release.ps1`. It runs all tests and pushes `main`. If a test fails, nothing is pushed.
+
+GitHub then publishes the release by itself, with that text and the script attached. A push without a new version number publishes nothing.
 
 ## More
 
