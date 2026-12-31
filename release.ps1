@@ -19,9 +19,7 @@ if ($Publish) {
     gh release view "v$version" *> $null
     if ($LASTEXITCODE -eq 0) { Write-Host "Version $version is already out"; exit 0 }
     if (-not $notes) { Stop-Release "CHANGELOG.md does not say what is new in $version" }
-    $file = Join-Path ([IO.Path]::GetTempPath()) "AutoTiler-$version.md"
-    Set-Content $file $notes
-    gh release create "v$version" AutoTiler.ahk --target $env:GITHUB_SHA --title "AutoTiler $version" --notes-file $file
+    $notes | gh release create "v$version" AutoTiler.ahk --target $env:GITHUB_SHA --title "AutoTiler $version" --notes-file -
     exit $LASTEXITCODE
 }
 
