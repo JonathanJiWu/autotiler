@@ -726,6 +726,7 @@ IsInGrid(hwnd, desk) => places.Has(hwnd) && places[hwnd].here && places[hwnd].de
 ; The windows on the current desktop that belong in the grid, front to back. At once means that new windows do not have to
 ; wait.
 WindowsHere(desk, atOnce := false) {
+    now := A_TickCount    ; The same for all of them, so that windows which open together are ready together, in their order
     list := []
     visible := Map()
     for hwnd in WinGetList() {    ; Leaves out hidden windows and other desktops
@@ -739,7 +740,7 @@ WindowsHere(desk, atOnce := false) {
             if (CanTile(hwnd) || (IsFullscreen(hwnd) && !IsGame(hwnd))) {
                 list.Push(hwnd)
             }
-        } else if (IsReady(hwnd, desk, atOnce)) {
+        } else if (IsReady(hwnd, desk, atOnce, now)) {
             list.Push(hwnd)
         }
     }
@@ -754,11 +755,10 @@ WindowsHere(desk, atOnce := false) {
 
 ; Is a window that is not in the grid ready to join it? A new one first gets a moment to finish drawing its frame; one
 ; that comes back does not need that.
-IsReady(hwnd, desk, atOnce) {
+IsReady(hwnd, desk, atOnce, now) {
     if (!CanTile(hwnd) || IsFullscreen(hwnd) || !HasTitle(hwnd)) {    ; Without a title it is not finished
         return false
     }
-    now := A_TickCount
     if (!waiting.Has(hwnd)) {
         waiting[hwnd] := {since: now, next: 0, desk: ""}
     }

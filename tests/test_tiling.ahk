@@ -23,6 +23,7 @@ Test("five windows opened at once get five tiles, in the order they opened", Fiv
 Test("a window that vanishes while it is being placed is no problem", VanishesMidway)
 Test("a dialog takes no space", DialogTakesNoSpace)
 Test("a game that Windows recognizes late leaves the grid, even in full screen", GameRecognizedLate)
+Test("two windows that open at the same moment are placed in the order they opened", SameMoment)
 Finish()
 
 FillUp() {
@@ -211,4 +212,20 @@ GameRecognizedLate() {
     knownGames[path] := true, verdicts.Clear(), Settle()
     Expect(IsInGrid(a, "one"), false, "after")
     knownGames.Delete(path), verdicts.Clear()
+}
+
+SameMoment() {
+    Settle()    ; At its first look at a desktop, the tiler takes over what is there without waiting
+    a := Open("A"), b := Open("B")
+    slow := a
+    AnswerSlowly(wParam, lParam, message, hwnd) {    ; During the first look, time passes after looking at B and before looking at A
+        if (hwnd = slow && waiting.Has(b)) {
+            slow := 0, DllCall("Sleep", "UInt", 3 * NEW_WINDOW_DELAY_MS)
+        }
+    }
+    OnMessage(0xD, AnswerSlowly)    ; WM_GETTEXT, when the tiler asks for the title
+    Tidy(), Tidy(), Settle()
+    OnMessage(0xD, AnswerSlowly, 0)
+    Expect(slow, 0, "the title was asked for")
+    Expect(At(a) At(b), LEFT RIGHT)
 }
