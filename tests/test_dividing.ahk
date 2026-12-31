@@ -9,9 +9,9 @@ Test("closing one half gives the other the whole column", CloseHalf)
 Test("when a whole column is gone, the others widen, and the next window gets a column again", CloseColumn)
 Test("a minimized window comes back to its half", BackToHalf)
 Test("a window whose column is gone comes back all the same", ColumnGone)
-Test("dropping a window on another one swaps them, halves as well", SwapHalves)
-Test("a window dragged to the portrait screen gets a row there, where it is dropped", DragToPortrait)
-Test("a window dragged to the full big screen divides the one it is dropped on", DragToBig)
+Test("snapping a window to where another one is swaps them, halves as well", SwapHalves)
+Test("a window sent to the portrait screen gets a row there, where it lands", SendToPortrait)
+Test("a window sent to the full big screen divides the one it lands on", SendToBig)
 Test("dragging the edge between two halves resizes both", ResizeHalves)
 Test("resizing a column resizes both of its halves", ResizeColumn)
 Test("Win+Left keeps the height a window is at", SnapHalf)
@@ -108,25 +108,25 @@ ColumnGone() {
 
 SwapHalves() {
     w := Divided(7)
-    Drag(w[1], 2100, 1000)
+    SnapTo(w[1], 1280, 720, 1280, 720)    ; The lower right quarter of the screen
     Expect(All(w[7], w[2], w[3], w[1]), THIRD1 THIRD2 TOP3 LOW3, "A and G")
-    Drag(w[3], 2100, 1000)
+    SnapTo(w[3], 1280, 720, 1280, 720)
     Expect(All(w[1], w[3]), TOP3 LOW3, "A and C, in the same column")
 }
 
-DragToPortrait() {
+SendToPortrait() {
     w := Divided(5)
-    Drag(w[1], 3000, 600)
+    SendTo(w[1], 3000, 600)
     Expect(All(w[4], w[1], w[5]), ROW1 ROW2 ROW3, "between D and E")
     Expect(All(w[2], w[3]), LEFT RIGHT, "B and C spread out")
 }
 
-DragToBig() {
+SendToBig() {
     w := Divided(5)
-    Drag(w[4], 400, 1200)
+    SendTo(w[4], 400, 1200)
     Expect(All(w[1], w[4], w[2], w[3]), TOP1 LOW1 THIRD2 THIRD3, "below A")
     Expect(At(w[5]), TALL, "E alone")
-    Drag(w[5], 1200, 100)
+    SendTo(w[5], 1200, 100)
     Expect(All(w[5], w[2]), TOP2 LOW2, "above B")
 }
 
@@ -182,7 +182,7 @@ RetileDivided() {
     w := Divided(9)
     Close(w[1]), Close(w[9]), Settle()    ; the first column is gone
     Close(w[8]), Settle()                 ; B | C over G
-    Drag(w[4], 2000, 1300), Settle()      ; D comes from the portrait screen
+    SendTo(w[4], 2000, 1300)              ; D comes from the portrait screen
     Stretch(w[2], 0, 0, 900, 1440)
     Loop 3 {
         Retile(), Settle()

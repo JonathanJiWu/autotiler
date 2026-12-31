@@ -1,5 +1,14 @@
 # What is new
 
+## 1.2.0 (2026-12-31)
+
+- **Drag a window out of the grid.** Take it by its title bar and drop it anywhere: it stays there, in front of the others, and they share the space it leaves. Only that window floats. Ctrl+Win+T puts it back, and Ctrl+Win+R puts all of them back.
+- Dragging a window onto another one no longer swaps them. To rearrange tiles, use Win+Left and Win+Right, or drop a window at an edge of the screen, where Windows snaps it.
+- Floating windows no longer cover full-screen games and videos, and while one is maximized, you can get to the windows behind it.
+- A floating window that you put back joins the windows on the screen it is on.
+- Fixed: a floating window could get stuck behind others, or in front of its own dialogs.
+- Fixed: Ctrl+Win+T on an app that does not answer held up everything else.
+
 ## 1.1.0 (2026-12-31)
 
 - **Close windows with the middle button.** Click a title bar with the middle mouse button to close the window, the way you close a tab in a browser. Tabs, links and everything inside a window work as before, and games are left alone.

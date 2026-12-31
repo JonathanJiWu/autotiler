@@ -11,7 +11,7 @@
  * Shortcuts (press Ctrl+Win+A to see them all)
  *   Ctrl+Win+P    Pause or resume tiling
  *   Ctrl+Win+R    Put every window on this desktop back in the grid, with equal sizes
- *   Ctrl+Win+T    Take the active window out of the grid and keep it on top, or put it back
+ *   Ctrl+Win+T    Take the active window out of the grid and keep it in front, or put it back
  *   Ctrl+Win+A    See, add and remove shortcuts. Those for apps are kept in shortcuts.txt, next to this file
  *   Win+F1..F9    Go to virtual desktop 1..9
  *
@@ -19,6 +19,7 @@
  *   Win+Left, Win+Right                 First or last tile on its screen
  *   Win+Shift+Left, Win+Shift+Right     The other screen
  *
+ * Dragging a window by its title bar takes it out of the grid. It floats where you drop it, and only that window does.
  * A middle click on a title bar closes the window, the way it closes a tab in a browser.
  *
  * How it works: Tidy() compares the windows that are really on screen with the places it remembers and corrects
@@ -29,7 +30,7 @@
 #SingleInstance Force
 #HotIfTimeout 300    ; The mouse waits while LookUnderPointer() answers, but never longer than this
 
-VERSION := "1.1.0"
+VERSION := "1.2.0"
 
 ; =========================
 ; SETTINGS
@@ -43,6 +44,7 @@ DESKTOP_SETTLE_MS := 300     ; After a switch to another desktop, wait until its
 SCREENS_SETTLE_MS := 800     ; After a screen has come, gone or changed size, wait until Windows is done with it
 CHECK_EVERY_MS := 250        ; How often to look, even if Windows has not reported anything
 INSIST_MS := 10000           ; An app that leaves its tile again within this time counts as insisting on its place
+PULL_OUT_PX := 32            ; How far you have to drag a window to take it out of the grid. Less counts as a shaky click
 CLICK_PAUSE_MS := 700        ; A middle click closes a window only this long after the last one, so that closing several tabs
                              ; quickly, or a double click, never closes more than was meant
 SCROLL_PAUSE_MS := 10000     ; Nor this soon after one inside the same window: the first may have started automatic scrolling
@@ -138,7 +140,7 @@ Retile(*) {
     Tidy(true, false, true)
 }
 
-; Takes the active window out of the grid and keeps it on top of the others, or puts it back
+; Takes the active window out of the grid and keeps it in front of the others, or puts it back
 ToggleFloat(*) {
     static WS_EX_TOPMOST := 0x8
 
@@ -150,7 +152,7 @@ ToggleFloat(*) {
     if (IsFloating(hwnd) || (IsResizable(hwnd) && WinGetExStyle(hwnd) & WS_EX_TOPMOST)) {
         StopFloating(hwnd)
     } else if (IsInGrid(hwnd, Desktops.CurrentId()) && !IsFullscreen(hwnd)) {
-        StartFloating(hwnd)
+        StartFloating(hwnd, ScreenOf(hwnd, GetScreens(true)))
     } else if (!CanTile(hwnd)) {
         Notice.Show("This window stays out of the grid")
         return
@@ -163,10 +165,11 @@ IsResizable(hwnd) => (WinGetStyle(hwnd) & 0x40000) != 0
 ; A floating window carries a mark, so it is still known after a restart of the tiler
 IsFloating(hwnd) => DllCall("GetPropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr") != 0
 
-StartFloating(hwnd) {
+; Takes a window out of the grid, to the middle of the screen. If the user has just dropped it, it stays there instead. A tile
+; can be as tall or as wide as the screen, so it may have to shrink; then the pointer keeps its place on the title bar.
+StartFloating(hwnd, screen, pointer := 0) {
     static SHARE := 0.6    ; Of the screen, at most
 
-    screen := ScreenOf(hwnd, GetScreens(true))
     rect := VisibleRect(hwnd)
     if (!rect) {
         return
@@ -176,25 +179,101 @@ StartFloating(hwnd) {
     }
     w := Min(rect.w, Round(screen.w * SHARE))
     h := Min(rect.h, Round(screen.h * SHARE))
-    places[hwnd].here := false
-    DllCall("SetPropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr", 1)
-    PlaceVisible(hwnd, {x: screen.x + (screen.w - w) // 2, y: screen.y + (screen.h - h) // 2, w: w, h: h})
-    KeepOnTop(hwnd, true)
+    if (pointer) {
+        along := Max(0, Min((pointer.x - rect.x) / rect.w, 1))
+        spot := {x: rect.x + Round(along * (rect.w - w)), y: rect.y, w: w, h: h}
+    } else {
+        spot := {x: screen.x + (screen.w - w) // 2, y: screen.y + (screen.h - h) // 2, w: w, h: h}
+    }
+    if (places.Has(hwnd)) {
+        places[hwnd].here := false
+    }
+    DllCall("SetPropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr", 1)    ; LayerFloating() brings it to the front
+    PlaceVisible(hwnd, spot)
 }
 
+; Lets a window back into the grid. If it has been taken to another screen meanwhile, it joins the windows there.
 StopFloating(hwnd) {
     DllCall("RemovePropW", "Ptr", hwnd, "Str", "AutoTiler.Float", "Ptr")
     KeepOnTop(hwnd, false)
+    screens := GetScreens()
+    rect := VisibleRect(hwnd)
+    if (rect && screens.Length && !IsMinimized(hwnd)) {
+        landed[hwnd] := {x: rect.x + rect.w // 2, y: rect.y + rect.h // 2}
+        if (places.Has(hwnd) && places[hwnd].screen != ScreenOf(hwnd, screens).key) {
+            places.Delete(hwnd)
+        }
+    }
     Kick(80)
 }
 
 KeepOnTop(hwnd, on) {
     static HWND_TOPMOST := -1, HWND_NOTOPMOST := -2
-    static SWP_NOSIZE := 0x1, SWP_NOMOVE := 0x2, SWP_NOACTIVATE := 0x10, SWP_ASYNCWINDOWPOS := 0x4000
 
-    wait := DllCall("IsHungAppWindow", "Ptr", hwnd) ? SWP_ASYNCWINDOWPOS : 0    ; Only wait for an app that responds
-    DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", on ? HWND_TOPMOST : HWND_NOTOPMOST, "Int", 0, "Int", 0, "Int", 0, "Int", 0
-        , "UInt", SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | wait)
+    PutBehind(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST)
+}
+
+; Moves a window behind another one, with its dialogs and whatever else belongs to it. If that other one is not always on top,
+; they are not any more either. Each is moved by itself: when Windows moves them as a group, it can put a dialog behind its
+; window, or leave the window where it is.
+PutBehind(hwnd, other) {
+    static SWP_NOSIZE := 0x1, SWP_NOMOVE := 0x2, SWP_NOACTIVATE := 0x10, SWP_NOOWNERZORDER := 0x200, SWP_ASYNCWINDOWPOS := 0x4000
+
+    group := []
+    before := DetectHiddenWindows(true)    ; Windows' own helpers for text input are hidden
+    for each in WinGetList() {             ; From front to back
+        if (IsOwnedBy(each, hwnd)) {
+            group.InsertAt(1, each)
+        }
+    }
+    DetectHiddenWindows(before)
+    group.InsertAt(1, hwnd)    ; It comes first, and each of the others in front of the last one
+    noWait := Responds(hwnd) ? 0 : SWP_ASYNCWINDOWPOS    ; An app that is busy cannot hold up the tiler
+    for each in group {
+        DllCall("SetWindowPos", "Ptr", each, "Ptr", other, "Int", 0, "Int", 0, "Int", 0, "Int", 0
+            , "UInt", SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | noWait)
+    }
+}
+
+; Does a window belong to that other one, like a dialog, or a dialog of a dialog?
+IsOwnedBy(hwnd, other) {
+    static GW_OWNER := 4
+
+    while (hwnd := DllCall("GetWindow", "Ptr", hwnd, "UInt", GW_OWNER, "Ptr")) {
+        if (hwnd = other) {
+            return true
+        }
+    }
+    return false
+}
+
+; Keeps the floating windows in front of the grid, but not of everything. The full-screen program you are using covers them, as
+; it covers any window. And one that covers its screen itself is not kept on top, or you could not get to the others.
+LayerFloating(screens, covered) {
+    static WS_EX_TOPMOST := 0x8
+
+    active := Sys.Active()
+    windows := WinGetList()    ; From front to back
+    Loop windows.Length {
+        at := windows.Length + 1 - A_Index    ; The last one first, so that they keep their order
+        hwnd := windows[at]
+        if (!IsFloating(hwnd) || IsMinimized(hwnd)) {
+            continue
+        }
+        cover := covered.Get(ScreenOf(hwnd, screens).key, 0)
+        if (cover && cover != hwnd) {
+            if (cover = active && at < IndexOf(windows, cover)) {
+                PutBehind(hwnd, cover)
+            }
+            continue
+        }
+        try {
+            onTop := (WinGetExStyle(hwnd) & WS_EX_TOPMOST) != 0
+            if (onTop = (IsMaximized(hwnd) || IsFullscreen(hwnd))) {
+                KeepOnTop(hwnd, !onTop)
+            }
+        }    ; Otherwise it has just closed
+    }
 }
 
 ; Chooses what happens when every tile is taken, and remembers it
@@ -708,7 +787,7 @@ Kick(delay := 60) {
 TidySoon() => Tidy()
 
 ForgetClosed() {
-    for list in [places, waiting] {
+    for list in [places, waiting, landed] {
         closed := []
         for hwnd in list {
             if (!DllCall("IsWindow", "Ptr", hwnd)) {
@@ -828,10 +907,13 @@ Arrange(desk, screens, windows, adopt := false, elsewhere := false, even := fals
             }
         }
     }
+    if (!elsewhere) {
+        LayerFloating(screens, covered)
+    }
     return noRoom
 }
 
-; The screens that a full-screen program covers: key -> true. It need not be the active window: you may be using the other
+; The screens that a full-screen program covers: key -> its window. It need not be the active window: you may be using the other
 ; screen while a game waits on this one. Windows behind it are left alone until it is gone, because a game may change the
 ; resolution. A window of the grid in front of it takes the screen back.
 CoveredScreens(screens, desk) {
@@ -840,7 +922,7 @@ CoveredScreens(screens, desk) {
     active := Sys.Active()
     if (IsFullscreen(active)) {
         key := ScreenOf(active, screens).key
-        covered[key] := true
+        covered[key] := active
         decided[key] := true
     }
     for hwnd in WinGetList() {    ; From front to back
@@ -851,7 +933,7 @@ CoveredScreens(screens, desk) {
         if (full || IsInGrid(hwnd, desk)) {
             key := ScreenOf(hwnd, screens).key
             if (full && !decided.Has(key)) {
-                covered[key] := true
+                covered[key] := hwnd
             }
             decided[key] := true
         }
@@ -942,7 +1024,7 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
     newcomers := []
     Loop windows.Length {
         hwnd := windows[windows.Length + 1 - A_Index]    ; From back to front: the oldest first
-        if (!IsInGrid(hwnd, desk)) {
+        if (!IsInGrid(hwnd, desk) && !IsFloating(hwnd)) {    ; The user may have taken it out of the grid just now
             newcomers.Push(hwnd)
         }
     }
@@ -959,8 +1041,8 @@ PlaceNewcomers(desk, screens, groups, windows, adopt, covered) {
             spot := {key: place.screen, order: place.order, part: place.part}    ; It is back
         } else if (adopt) {
             spot := standing[hwnd]
-        } else if (landed && landed.hwnd = hwnd) {
-            spot := FindRoom([ScreenAt(screens, landed.x, landed.y)], groups, Map())
+        } else if (landed.Has(hwnd)) {
+            spot := FindRoom([ScreenAt(screens, landed[hwnd].x, landed[hwnd].y)], groups, Map())
         } else if (IsMaximized(hwnd)) {
             Unmaximize(hwnd)    ; It opened that way because it was closed that way
         }
@@ -1005,8 +1087,10 @@ Join(hwnd, desk, spot, groups, opened) {
         , here: true, target: 0, rest: 0, sent: 0, sentAt: 0, sentFrom: 0, cloakedAt: 0
        , restoring: IsMaximized(hwnd) && opened, coveredOn: ""}
     AddInOrder(groups[spot.key], hwnd)
-    if (waiting.Has(hwnd)) {
-        waiting.Delete(hwnd)
+    for list in [waiting, landed] {
+        if (list.Has(hwnd)) {
+            list.Delete(hwnd)
+        }
     }
 }
 
@@ -1262,8 +1346,10 @@ PutInPlace(hwnd, place, tile) {
 
 dragged := 0    ; {hwnd, from, since, seen}: the window the user is moving or resizing right now, where it was, since when, and
                 ; whether it has been seen moving
-dropped := 0    ; {hwnd, from, x, y}: the window the user has just let go, where it was, and where the pointer is
-landed := 0     ; The same for a window that is not in the grid yet, like a browser tab that was dragged out
+dropped := 0    ; {hwnd, from, since, x, y}: the window the user has just let go, where it was, since when it was dragged, and
+                ; where the pointer is
+landed := Map() ; window -> {x, y}: where the user has put a window that is about to join the grid, like a browser tab that was
+                ; dragged out, or a floating window that goes back
 
 ; Windows reports that the user starts (0xA) or stops (0xB) moving or resizing a window
 OnMoveSize(event, hwnd) {
@@ -1275,7 +1361,7 @@ OnMoveSize(event, hwnd) {
         dragged := {hwnd: hwnd, from: VisibleRect(hwnd), since: A_TickCount, seen: false}
     } else if (dragged && dragged.hwnd = hwnd) {
         Sys.Cursor(&x, &y)
-        dropped := {hwnd: hwnd, from: dragged.from, x: x, y: y}
+        dropped := {hwnd: hwnd, from: dragged.from, since: dragged.since, x: x, y: y}
         dragged := 0
         Kick(10)
     }
@@ -1307,34 +1393,40 @@ IsDragging() {
 
 ; If the user has moved or resized a window of the grid, changes the places to match. Returns whether it did.
 FollowTheUser(desk, screens, groups) {
-    global dropped, landed
+    global dropped
 
     if (dropped) {
         done := dropped
         dropped := 0
         hwnd := done.hwnd
+        rect := VisibleRect(hwnd)
         if (!IsInGroups(hwnd, desk, groups)) {
-            landed := done
+            landed[hwnd] := {x: done.x, y: done.y}
+            if (HasNoTile(hwnd, desk, done.since) && IsPulledOut(hwnd, done.from, rect)) {
+                StartFloating(hwnd, ScreenAt(screens, done.x, done.y), done)
+            }
             return false
         }
-        rect := VisibleRect(hwnd)
         if (!rect || IsSame(rect, done.from)) {
             return false
         }
         if (IsMaximized(hwnd)) {
             return TakePlaceAlong(hwnd, desk, screens, groups)
         }
-        if (Sys.IsSnapped(hwnd)) {    ; Windows has put it somewhere else than where the pointer is
-            SnapPoint(rect, places[hwnd].target, screens, &x, &y)
-            done.x := x
-            done.y := y
-        }
-        places[hwnd].rest := 0    ; Wherever it goes now, it has to be put in its tile
+        places[hwnd].rest := 0    ; Unless it leaves the grid now, it has to be put in its tile
         places[hwnd].sent := 0
         if (IsResize(done.from, rect)) {
             return ShareOut(hwnd, rect, desk, screens, groups)
         }
-        return MoveInGrid(hwnd, done.x, done.y, desk, screens, groups)
+        if (Sys.IsSnapped(hwnd)) {    ; Dropped where Windows gives it a part of the screen, so it gets the tile there
+            SnapPoint(rect, places[hwnd].target, screens, &x, &y)
+            return MoveInGrid(hwnd, x, y, desk, screens, groups)
+        }
+        if (!IsPulledOut(hwnd, done.from, rect)) {
+            return false
+        }
+        StartFloating(hwnd, ScreenAt(screens, done.x, done.y), done)
+        return true
     }
 
     ; Win+Arrow and Win+Shift+Arrow move the active window without reporting it. Other moves are the app's own doing.
@@ -1388,6 +1480,17 @@ TakePlaceAlong(hwnd, desk, screens, groups) {
 }
 
 IsInGroups(hwnd, desk, groups) => IsInGrid(hwnd, desk) && groups.Has(places[hwnd].screen)
+
+; Has the user moved this window far enough to take it out of the grid?
+IsPulledOut(hwnd, from, to) {
+    return from && to && !IsMaximized(hwnd) && !IsResize(from, to) && Max(Abs(to.x - from.x), Abs(to.y - from.y)) >= PULL_OUT_PX
+}
+
+; Was there no tile for this window when the user began to drag it, although it belongs on this desktop? One that has only just
+; opened does not count, such as a browser tab that is being dragged out.
+HasNoTile(hwnd, desk, since) {
+    return !IsFloating(hwnd) && waiting.Has(hwnd) && waiting[hwnd].desk = desk && since - waiting[hwnd].since > 500
+}
 
 ; A resize leaves the opposite edges where they are; a move does not
 IsResize(from, to) {
@@ -2847,6 +2950,7 @@ ShortcutText() {
             text .= shortcut.label ":  " shortcut.does "`n"
         }
     }
+    text .= "Dragging a title bar:  Take that window out of the grid`n"
     if (middleCloses) {
         text .= "Middle click on a title bar:  Close that window`n"
     }

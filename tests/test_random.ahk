@@ -29,7 +29,7 @@ RandomActions(mode) {
         }
         hwnd := here.Length ? here[Pick(here.Length)] : 0
         name := hwnd ? WinGetTitle(hwnd) : ""
-        action := (!hwnd || (windows.Length < 9 && Pick(3) = 1)) ? "open" : ["close", "minimize", "restore", "maximize", "hide", "show", "drag", "stretch", "snap", "other screen", "float", "retile", "go", "video", "restore", "drag", "option"][Pick(17)]
+        action := (!hwnd || (windows.Length < 9 && Pick(3) = 1)) ? "open" : ["close", "minimize", "restore", "maximize", "hide", "show", "drag", "stretch", "snap", "other screen", "float", "retile", "go", "video", "restore", "drop on edge", "option"][Pick(17)]
         Fake.input := false, Fake.snapped := false, Fake.active := 0
         switch action {
             case "open":
@@ -53,6 +53,10 @@ RandomActions(mode) {
             case "drag":
                 if (Usable(hwnd)) {
                     Drag(hwnd, Pick(3640), Pick(1400))
+                }
+            case "drop on edge":
+                if (Usable(hwnd)) {
+                    WinRestore(hwnd), SnapTo(hwnd, Pick(2) = 1 ? 0 : 1280, 0, 1280, 1440)
                 }
             case "stretch":
                 if (Usable(hwnd) && !IsMaximized(hwnd)) {
@@ -111,7 +115,16 @@ Check(windows) {
     before := problems.Length
     for hwnd in windows {
         name := WinGetTitle(hwnd)
-        if (!Usable(hwnd) || IsFloating(hwnd)) {
+        if (!Usable(hwnd)) {
+            continue
+        }
+        if (IsFloating(hwnd)) {
+            if (IsInGrid(hwnd, DeskOf(hwnd))) {
+                problems.Push(name " floats and is in the grid")
+            }
+            if (IsOnTop(hwnd) = IsMaximized(hwnd)) {
+                problems.Push(name " floats, is " (IsMaximized(hwnd) ? "" : "not ") "maximized, and is " (IsOnTop(hwnd) ? "" : "not ") "kept on top")
+            }
             continue
         }
         if (!IsInGrid(hwnd, DeskOf(hwnd)) && !(IsMaximized(hwnd) && IsFull(DeskOf(hwnd)))) {    ; needs no tile until it is restored

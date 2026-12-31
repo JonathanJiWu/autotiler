@@ -8,7 +8,7 @@ Sys.DefineProp("IsBeingMoved", {Call: RealIsBeingMoved})
 StartTiling()
 
 Test("a slow app ends up in its tile, even if it goes back to the place it remembers a few times first", SlowApp)
-Test("a real move in another program is followed", RealMove)
+Test("a real move in another program takes its window out of the grid, unless it is a very short one", RealMove)
 Test("in its tile, a window no longer counts as snapped, so the next Win+Arrow works at once", NotSnappedAnyMore)
 Test("windows of a screen that goes to sleep stay in sight, and return when it wakes", ScreenSleeps)
 Test("the same when Windows minimizes them meanwhile", ScreenSleepsMinimized)
@@ -26,23 +26,29 @@ SlowApp() {
 RealMove() {
     a := AppWindow("A"), b := AppWindow("B"), c := AppWindow("C")
     Within(() => At(a) = THIRD1 && At(c) = THIRD3, 3000), Sleep(300)
-    released := ""    ; where the window is when it is let go
-    watch := CallbackCreate((hook, event, hwnd, object, *) => (object = 0 && hwnd = a) ? released := OuterRect(a) : 0, "F", 7)
+    released := 0    ; where the window is when it is let go
+    watch := CallbackCreate((hook, event, hwnd, object, *) => (object = 0 && hwnd = a) ? released := VisibleRect(a) : 0, "F", 7)
     hook := DllCall("SetWinEventHook", "UInt", 0xB, "UInt", 0xB, "Ptr", 0, "Ptr", watch, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
-    Fake.pointer := {x: 2200, y: 700}
-    Loop 6 {    ; On an invisible desktop, the arrow key does not always move the window
-        released := "", before := OuterRect(a)
-        PostMessage(0x112, 0xF010, 0,, a)    ; Alt+Space, Move
-        Expect(Within(() => dragged != 0) < 9999, true, "the tiler hears that a move has begun")
-        Sleep(50)
-        DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x27, "Ptr", 0), Sleep(50)    ; right arrow
-        DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x0D, "Ptr", 0)               ; Enter
-        Within(() => released != "", 3000)
-    } until (released != "" && released != before)
+    MoveRight(presses) {    ; Each press of the arrow key moves the window 11 px
+        Loop 6 {    ; On an invisible desktop, they do not always move it
+            released := 0, before := VisibleRect(a)
+            PostMessage(0x112, 0xF010, 0,, a)    ; Alt+Space, Move
+            Expect(Within(() => dragged != 0) < 9999, true, "the tiler hears that a move has begun")
+            Sleep(50)
+            Loop presses {
+                DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x27, "Ptr", 0), Sleep(15)    ; right arrow
+            }
+            DllCall("PostMessageW", "Ptr", a, "UInt", 0x100, "Ptr", 0x0D, "Ptr", 0)                   ; Enter
+            Within(() => released, 3000)
+        } until (released && released.x != before.x)
+        Expect(released && released.x - before.x, presses * 11, "px that the window has moved")
+    }
+    MoveRight(1)
+    Expect(Within(() => At(a) = THIRD1) < 9999, true, "after a very short move it is back in its tile: " At(a))
+    MoveRight(6)
+    Expect(Within(() => At(b) = LEFT && At(c) = RIGHT) < 9999, true, "B and C share the space: " At(b) At(c))
+    Expect(At(a), "(66,0 853x864)", "A stays where it was let go")
     DllCall("UnhookWinEvent", "Ptr", hook)
-    Expect(released != "" && released != before, true, "the window has moved")
-    Expect(Within(() => At(c) = THIRD1 && At(a) = THIRD3) < 9999, true, At(a) At(b) At(c))
-    Fake.pointer := {x: 0, y: 0}
 }
 
 NotSnappedAnyMore() {
