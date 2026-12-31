@@ -2913,8 +2913,12 @@ OnShellEvent(code, *) {
     }
 }
 
+; Windows writes only the lower half of these numbers. The other half is whatever was in memory before.
 OnWindowEvent(hook, event, hwnd, object, child, *) {
-    if (object = 0 && child = 0) {    ; The window itself, not something inside it
+    static LOWER_HALF := 0xFFFFFFFF
+
+    event &= LOWER_HALF
+    if (!((object | child) & LOWER_HALF)) {    ; The window itself, not something inside it
         if (event <= 0xB) {
             OnMoveSize(event, hwnd)
         } else {
