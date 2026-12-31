@@ -32,7 +32,7 @@ Test("File Explorer is not enlarged, as Frameless expects", ExplorerPlacement)
 Test("the smallest size is known before a window refuses to shrink", SmallestSizeOfOtherProcess)
 
 Test("a game in a Steam folder", () => Expect(LooksLikeGame("D:\x\steamapps\common\Foo\Foo.exe", "Foo"), true))
-Test("a game in the games folder, before Windows knows it", () => Expect(LooksLikeGame("C:\games\Dead Space Remake\Dead Space.exe", "Foo"), true))
+Test("a game in the games folder, before Windows knows it", () => Expect(LooksLikeGame("C:\games\Some Game\game.exe", "Foo"), true))
 Test("a game that Windows has recognized", () => Expect(LooksLikeGame("D:\Games\Wukong\b1.exe", "Foo"), true))
 Test("a game engine's window", () => Expect(LooksLikeGame("D:\y\new.exe", "UnrealWindow"), true))
 Test("Blender from Steam is not a game", () => Expect(LooksLikeGame("C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe", "GHOST_WindowClass"), false))
