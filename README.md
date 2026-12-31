@@ -19,6 +19,16 @@ Right-click the tray icon and open **When a desktop is full**:
 
 The choice is kept in `settings.ini`. Switching back to the next desktop sends the extra windows there.
 
+## Floating windows
+
+Drag a window by its title bar to take it out of the grid. It stays where you drop it, in front of the others, and they share the space it leaves. Only that window floats.
+
+- **Back into the grid:** Ctrl+Win+T for the active window, Ctrl+Win+R for all of them. A window that you have taken to the other screen joins the ones there.
+- **Size:** a tile can be as tall as the screen, so a window that leaves the grid shrinks to at most 60% of the screen's width and height. After that, any size you give it stays.
+- **At an edge of the screen** or on a snap layout, where Windows shows a preview, a window you drop takes the tile there and stays in the grid.
+- **Full-screen programs** cover floating windows. When they are done, the floating windows are in front again.
+- **No title bar?** If [Frameless](https://github.com/JonathanJiWu/frameless-windows) has removed it, there is nothing to drag. Ctrl+Win+T works there too, and puts the window in the middle of the screen.
+
 ## Closing windows with the middle button
 
 Click a title bar with the middle mouse button to close the window, the way you close a tab in a browser. It works in every program and does the same as the X, so programs still ask about unsaved work.
@@ -36,14 +46,15 @@ To switch it off, right-click the tray icon and click **Close windows with a mid
 |---|---|
 | Ctrl+Win+A | See, add and remove shortcuts |
 | Ctrl+Win+R | Put every window on this desktop back in the grid, with equal sizes |
-| Ctrl+Win+T | Take the active window out of the grid and keep it on top, or put it back |
+| Ctrl+Win+T | Take the active window out of the grid and keep it in front, or put it back |
 | Ctrl+Win+P | Pause or resume tiling |
 | Win+F1 to Win+F9 | Go to virtual desktop 1 to 9 |
 | Win+Left, Win+Right | Move the window to the first or last tile on its screen |
 | Win+Shift+Left, Win+Shift+Right | Move the window to the other screen |
+| Drag a title bar | Take the window out of the grid and leave it where you drop it |
 | Middle click on a title bar | Close the window |
 
-Dragging a window onto another one swaps them. Shortcuts for apps are kept in `shortcuts.txt`, which is written on the first start. A line looks like `Win+F = firefox.exe | Firefox`, and changes work as soon as the file is saved.
+Shortcuts for apps are kept in `shortcuts.txt`, which is written on the first start. A line looks like `Win+F = firefox.exe | Firefox`, and changes work as soon as the file is saved.
 
 ## Setting it up
 

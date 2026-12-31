@@ -12,6 +12,7 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 - The big screen holds up to 3 columns and the portrait screen up to 2 rows. A sixth window goes to the next virtual desktop.
 - The existing shortcuts and the single AutoHotkey script stay.
 - A middle click closes a window, system-wide, the way it closes a tab in a browser.
+- A window that is dragged by its title bar stays where it is dropped and floats. Only that window.
 - What happens when every tile is taken is an option: use the next virtual desktop, or keep all windows here and go on dividing the existing ones. The first is the default.
 
 ## How it behaves
@@ -24,15 +25,15 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 | A window closes, is minimized or goes to the tray | The others on that screen fill the space |
 | It comes back | It returns to its old position if there is room, otherwise it is treated like a new window |
 | Both screens are full | It goes to the next desktop with room. You go along only if you opened it, never out of a full-screen program |
-| You drag a window onto another one | They swap |
-| You move a window to the other screen, by mouse or Win+Shift+Arrow | It joins that screen, or swaps if that screen is full |
-| You snap a window with Win+Left or Win+Right | It swaps with the first or last window |
+| You drag a window by its title bar | It stays where you drop it and floats in front of the grid. The others share its space |
+| You move a window to the other screen with Win+Shift+Arrow | It joins that screen, or swaps if that screen is full |
+| You snap a window with Win+Left or Win+Right, or drop it where Windows snaps it | It swaps with the window there |
 | You drag a browser tab out into a window of its own | It joins the screen you drop it on |
 | You resize a window by hand | Its neighbors take up the difference until a window joins or leaves |
 | You maximize a window | It covers the screen and keeps its place. Restoring it puts it back |
 | An app cannot shrink to its share | It gets the size it needs and its neighbors share the rest |
 | Ctrl+Win+R | Every resizable window on this desktop goes back into the grid, in the same order and with equal sizes. Pressing it again changes nothing |
-| Ctrl+Win+T | Takes the active window out of the grid and keeps it on top, or puts it back |
+| Ctrl+Win+T | Takes the active window out of the grid and keeps it in front, or puts it back |
 | Ctrl+Win+P | Pauses. Resuming tidies up whatever changed meanwhile |
 | A screen sleeps or is unplugged | Its windows are left alone and return to their places when it comes back |
 | The tiler starts or is reloaded | Open windows are adopted where they are, in the order they are in. If there are more than five, the extra ones go to the next desktop without you |
@@ -85,7 +86,7 @@ The option "When a desktop is full" in the tray menu, kept in `settings.ini`.
 | Portrait screen | At most 2 rows | Any number of rows |
 | Big screen | 3 columns | 3 columns, each divided from top to bottom. The last column first |
 | A window closes | The others spread out | Its column takes the space back; an empty column is given to the others |
-| A window is dragged to a full screen | It swaps with the one it is dropped on | It gets a row there, or divides the one it is dropped on |
+| A window is sent to a full screen | It swaps with the one it lands on | It gets a row there, or divides the one it lands on |
 | Ctrl+Win+R | Equal sizes | Equal sizes, and columns with equally many windows |
 
 Nothing moves when dividing is switched on. When it is switched off, the windows that are too many go to the next desktop, without you. Other desktops follow when you visit them.
@@ -114,6 +115,23 @@ Added on 2026-12-31. A middle click on a title bar does what a click on the X do
 
 The program gets every click as well, so nothing that uses the button stops working. AutoHotkey asks the tiler before it passes the press on. The answer therefore describes what the user saw, not what is there after a tab has closed. While a game is in front, or when this is switched off, AutoHotkey does not watch the mouse at all.
 
+## Floating by dragging
+
+Added on 2026-12-31 at the user's request. Until then, dragging a window onto another one swapped them.
+
+- **The window leaves the grid** the way it does with Ctrl+Win+T, and Ctrl+Win+T or Ctrl+Win+R puts it back. If it is on another screen by then, it joins that one.
+- **Its size** is at most 60% of the screen's width and height, also as with Ctrl+Win+T. Tiles are as tall as the screen, so a window that kept its size would nearly always hang out of sight at the bottom. The pointer keeps its place on the title bar, as it does when Windows restores a maximized window.
+- **Less than 32 pixels** count as a shaky click, and the window goes back to its tile.
+- **Dropped where Windows snaps it,** at an edge or on a snap layout, the window gets the tile there. Together with Win+Arrow, this is how tiles are rearranged.
+- **New windows are tiled,** also a browser tab that is dragged out.
+- **In front of what?** Of the grid, but not of the full-screen program you are using. A floating window that covers its screen itself is not kept in front either. Otherwise it would cover a game, or hide every window you switch to.
+- **Dialogs, and Windows' hidden helpers for text input,** go to the front or back with their window, but each by a call of its own. When Windows moves them as a group, it can put a dialog behind its window or leave the window where it is.
+
+Other ways that were considered:
+
+1. **Floating only while a key is held,** and swapping otherwise. Keeps the old way of swapping, but is not what the user asked for.
+2. **Shrinking the window when the drag begins.** Nicer to look at, but it would mean interrupting and restarting the drag inside other programs.
+
 ## Decisions made while building
 
 What was decided along the way, and what it costs if it turns out to be wrong.
@@ -127,6 +145,9 @@ What was decided along the way, and what it costs if it turns out to be wrong.
 | A maximized window that comes back to a full desktop stays, without a tile, until you restore it | It moves to the next desktop when you restore it |
 | When you send a window to another desktop, its neighbors wait half a second before they spread out. Otherwise they would move during every desktop switch | A short delay |
 | A split you made by hand belongs to the places, not the windows | Swapping two windows of different width swaps the widths |
+| Dragging does not swap windows any more. Dropping one where Windows snaps it does, and so does Win+Arrow | Swapping with the mouse needs a longer way to the edge |
+| A window that is dragged out of the grid shrinks to at most 60% of the screen | You have to make it bigger yourself |
+| Full-screen programs cover every floating window, also one from Ctrl+Win+T | A note that has to stay over a game needs a program that is always on top by itself |
 | An app that insists on its place is corrected at most 5 times, one that refuses its size at most 3 times | It stays where it wants until the layout changes |
 | A middle click closes nothing in the first 0.7 seconds after another one. Without that, closing tabs quickly at the same place would end with the whole window, and a double click would also close the neighbor that spreads out under the pointer | You have to wait a moment before you close the next window |
 | After a middle click inside a window, the next one on its title bar closes nothing for 10 seconds, because it may only end automatic scrolling | A second click is needed if you were not scrolling |

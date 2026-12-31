@@ -260,6 +260,24 @@ AllRects() {
 
 At(hwnd) => Show(VisibleRect(hwnd))
 
+IsOnTop(hwnd) => (WinGetExStyle(hwnd) & 8) != 0
+
+; Is a window in front of another one?
+IsInFront(hwnd, other) {
+    for each in WinGetList() {
+        if (each = hwnd || each = other) {
+            return each = hwnd
+        }
+    }
+}
+
+; The user goes on with this window, so it comes to the front
+Use(hwnd) {
+    Fake.active := hwnd
+    WinMoveTop(hwnd)
+    Settle()
+}
+
 ; Forgets everything, as a restart of the script does
 Forget() {
     places.Clear()
@@ -267,7 +285,8 @@ Forget() {
     layouts.Clear()
     waiting.Clear()
     visited.Clear()
-    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0, landed := 0, whenFull := "next desktop"
+    landed.Clear()
+    global serviceRetryAt := 0, paused := false, expected := 0, dragged := 0, dropped := 0, whenFull := "next desktop"
     global middleCloses := true, pressed := 0, lastClick := {at: 0, scrolling: 0}
 }
 
@@ -298,14 +317,30 @@ Replace(Sys, {
     IsBeingMoved: (this, hwnd) => Fake.moving = hwnd
 })
 
-; Drags a window by its title bar and lets go with the pointer at a point
-Drag(hwnd, x, y) {
+; Drags a window by its title bar and lets go with the pointer at a point. It is grabbed at this share of its width
+Drag(hwnd, x, y, grabbed := 0.5) {
     rect := VisibleRect(hwnd)
     OnMoveSize(0xA, hwnd)
-    WinMove(x - rect.w // 2, y - 10,,, hwnd)
+    WinMove(x - Integer(rect.w * grabbed), y - 10,,, hwnd)
     Fake.pointer := {x: x, y: y}
     OnMoveSize(0xB, hwnd)
     Settle()
+}
+
+; Drags a window to an edge of the screen or onto a snap layout, where Windows gives it this area. The pointer is not there yet
+SnapTo(hwnd, x, y, w, h) {
+    OnMoveSize(0xA, hwnd)
+    WinMove(x, y, w, h, hwnd)
+    Fake.pointer := {x: 700, y: 20}, Fake.snapped := true
+    OnMoveSize(0xB, hwnd)
+    Settle()
+    Fake.snapped := false
+}
+
+; Sends a window to the other screen with Win+Shift+Arrow, where its middle comes to be at a point
+SendTo(hwnd, x, y) {
+    MoveByKeyboard(hwnd, x - 300, y - 100, 600, 200)
+    Fake.active := 0, Fake.input := false
 }
 
 ; Drags an edge of a window until the window covers the given area

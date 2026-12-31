@@ -18,8 +18,6 @@ Test("nothing moves while paused", NothingWhilePaused)
 Test("resuming takes the windows in the order they are in now", ResumeInOrder)
 Finish()
 
-IsOnTop(hwnd) => (WinGetExStyle(hwnd) & 8) != 0
-
 RetileTwice() {
     w := Five()
     WinMoveTop(w[2]), WinMoveTop(w[4])
@@ -81,7 +79,7 @@ RetileOneScreen() {
     global monitors := [BIG_MONITOR]
     a := Open("A"), Settle()
     monitors := [BIG_MONITOR, PORTRAIT_MONITOR], Settle()
-    Drag(a, 3000, 500)
+    SendTo(a, 3000, 500)
     monitors := [BIG_MONITOR], WinMove(300, 300, 600, 600, a), Settle()
     Expect(At(a), "(300,300 600x600)", "left alone before")
     Retile(), Settle()

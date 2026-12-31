@@ -1,14 +1,11 @@
 ; The user moves and resizes windows by hand, apps move themselves, and screens come and go.
 #Include harness.ahk
 
-Test("dropping a window on another one swaps them", DropSwaps)
-Test("dropping a window on its own tile puts it back", DropOnItself)
-Test("dropping a window on the empty portrait screen fills that screen", JoinEmptyScreen)
-Test("dropped on the upper half of the portrait screen, it goes on top", JoinAbove)
-Test("dropped on the lower half of the portrait screen, it goes below", JoinBelow)
-Test("dropping a window on a full screen swaps it with the one under the pointer", FullScreenSwaps)
-Test("a maximized window dragged to the other screen joins that screen", DragMaximized)
 Test("a window dropped on a snap layout goes where Windows has put it", DropOnSnapLayout)
+Test("dropped on the middle of a snap layout, it swaps with the window in the middle", SnapToMiddle)
+Test("snapped to the upper half of the portrait screen, it goes on top", JoinAbove)
+Test("sent to the lower half of the portrait screen, it goes below", JoinBelow)
+Test("sending a window to a full screen swaps it with the one it lands on", FullScreenSwaps)
 Test("a tab torn off onto the portrait screen stays there", TearOffTab)
 Test("Win+Right swaps with the last window", SnapRight)
 Test("snapping again and again does not use up the tiler's patience", SnapOften)
@@ -35,70 +32,44 @@ Test("nothing moves while you are dragging", CalmWhileDragging)
 Test("a drag is noticed whatever Windows leaves in the unused half of its numbers", UnusedHalf)
 Finish()
 
-DropSwaps() {
+DropOnSnapLayout() {
     a := Open("A"), b := Open("B"), c := Open("C"), Settle()
-    Drag(a, 2200, 700)
+    SnapTo(a, 1280, 0, 1280, 1440)
     Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+    Expect(IsOnTop(a), false, "A on top")
 }
 
-DropOnItself() {
-    a := Open("A"), b := Open("B"), Settle()
-    Loop 8 {
-        Drag(a, 500, 100 * A_Index)
-    }
-    Expect(At(a) At(b), LEFT RIGHT)
-}
-
-JoinEmptyScreen() {
+SnapToMiddle() {
     a := Open("A"), b := Open("B"), c := Open("C"), Settle()
-    Drag(a, 3000, 500)
-    Expect(At(a), TALL, "A")
-    Expect(At(b) At(c), LEFT RIGHT, "B, C spread out")
+    SnapTo(a, 853, 0, 854, 1440)
+    Expect(At(b) At(a) At(c), THIRD1 THIRD2 THIRD3)
 }
 
 JoinAbove() {
     a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), Settle()
-    Drag(a, 3000, 100)
+    SnapTo(a, 2560, -255, 1080, 960)
     Expect(At(a) At(d), TOP BOTTOM)
+    Expect(At(b) At(c), LEFT RIGHT, "B, C spread out")
 }
 
 JoinBelow() {
     a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), Settle()
-    Drag(a, 3000, 1500)
+    SendTo(a, 3000, 1500)
     Expect(At(d) At(a), TOP BOTTOM)
 }
 
 FullScreenSwaps() {
     a := Open("A"), b := Open("B"), c := Open("C"), d := Open("D"), e := Open("E"), Settle()
-    Drag(a, 3000, 1500)
+    SendTo(a, 3000, 1500)
     Expect(At(d) At(a), TOP BOTTOM, "portrait screen: D, A")
     Expect(At(e) At(b) At(c), THIRD1 THIRD2 THIRD3, "big screen: E, B, C")
 }
 
-DragMaximized() {
-    a := Open("A"), b := Open("B"), Settle()
-    WinMaximize(a), Settle()
-    OnMoveSize(0xA, a)
-    WinRestore(a), WinMove(2700, 300, 600, 500, a)
-    Fake.pointer := {x: 3000, y: 310}
-    OnMoveSize(0xB, a), Settle()
-    Expect(At(a) At(b), TALL FULL)
-}
-
-DropOnSnapLayout() {
-    a := Open("A"), b := Open("B"), c := Open("C"), Settle()
-    OnMoveSize(0xA, a)
-    WinMove(1280, 0, 1280, 1440, a)
-    Fake.pointer := {x: 700, y: 20}, Fake.snapped := true    ; the pointer is still on the menu of layouts at the top
-    OnMoveSize(0xB, a), Settle()
-    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
-}
-
 TearOffTab() {
     a := Open("A"), Settle()
-    b := Open("B", "", "x2700 y300 w600 h500 NA")
-    OnMoveSize(0xA, b), Fake.pointer := {x: 2900, y: 320}, OnMoveSize(0xB, b), Settle()
-    Expect(At(a) At(b), FULL TALL)
+    b := Open("B", "", "x1700 y300 w600 h500 NA"), Tidy()    ; The tiler has seen it, but it is too new for a tile
+    OnMoveSize(0xA, b), WinMove(2700, 400,,, b), Fake.pointer := {x: 2900, y: 420}, OnMoveSize(0xB, b), Settle()
+    Expect(At(a) At(b) IsOnTop(b), FULL TALL "0")
 }
 
 SnapRight() {
@@ -150,7 +121,7 @@ MaximizedToOtherScreen() {
 MaximizedScreenAway() {
     global monitors
     a := Open("A"), b := Open("B"), Settle()
-    Drag(a, 3000, 500), WinMaximize(a), Settle()
+    SendTo(a, 3000, 500), WinMaximize(a), Settle()
     monitors := [BIG_MONITOR]
     Critical("On"), WinRestore(a), WinMove(300, 300, 700, 600, a), WinMaximize(a), Critical("Off")
     Fake.active := a, Fake.input := true, Settle()
@@ -269,7 +240,7 @@ LookBeforeReport() {
     WinMove(1800, 300,,, a), Fake.pointer := {x: 2200, y: 310}
     Fake.moving := 0, Tidy()       ; you have let go, and the tiler looks
     OnMoveSize(0xB, a), Settle()   ; only now does the report arrive
-    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+    Expect(At(a) At(b) At(c), "(1800,300 853x864)" LEFT RIGHT)
 }
 
 LookAtTheStart() {
@@ -279,7 +250,7 @@ LookAtTheStart() {
     Expect(At(a), "(1800,300 853x1440)", "left alone while it is dragged")
     Fake.pointer := {x: 2200, y: 310}, Fake.moving := 0
     OnMoveSize(0xB, a), Settle()
-    Expect(At(c) At(b) At(a), THIRD1 THIRD2 THIRD3)
+    Expect(At(a) At(b) At(c), "(1800,300 853x864)" LEFT RIGHT)
 }
 
 ClosedWhileDragging() {
@@ -312,7 +283,7 @@ UnusedHalf() {
     OnWindowEvent(0, (5 << 32) | 0xB, a, 3 << 32, 7 << 32, 0, 0)
     Expect(dragged, 0, "its end as well")
     Settle()
-    Expect(At(a) At(b), RIGHT LEFT)
+    Expect(At(a) At(b), "(700,300 1280x864)" FULL)
     OnWindowEvent(0, 0xA, a, 0, 1, 0, 0)
     Expect(dragged, 0, "a part of the window does not count")
 }
