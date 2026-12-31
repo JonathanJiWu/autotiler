@@ -6,6 +6,7 @@
 - Where [Frameless](https://github.com/JonathanJiWu/frameless-windows) has removed the title bar, click the very top of the window.
 - Closing several tabs quickly never takes the window along, and a double click never closes two windows.
 - To switch it off, right-click the tray icon and click **Close windows with a middle click**.
+- Fixed: two windows that opened at the same moment could swap places.
 
 ## 1.0.0 (2026-12-30)
 
