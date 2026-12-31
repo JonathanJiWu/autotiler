@@ -19,6 +19,16 @@ Right-click the tray icon and open **When a desktop is full**:
 
 The choice is kept in `settings.ini`. Switching back to the next desktop sends the extra windows there.
 
+## Closing windows with the middle button
+
+Click a title bar with the middle mouse button to close the window, the way you close a tab in a browser. It works in every program and does the same as the X, so programs still ask about unsaved work.
+
+- **Everywhere else** the button does what it always did: on tabs and links, inside windows and in games.
+- **No title bar?** If [Frameless](https://github.com/JonathanJiWu/frameless-windows) has removed it, click where it was: on the menu bar, or on the top 27 pixels of a window without one.
+- **Nothing closes by accident:** a click less than 0.7 seconds after another one closes nothing. So closing several tabs quickly never takes the window along, and a double click never closes two windows. A click that only ends automatic scrolling closes nothing either.
+
+To switch it off, right-click the tray icon and click **Close windows with a middle click**.
+
 ## Shortcuts
 
 | Keys | What they do |
@@ -30,6 +40,7 @@ The choice is kept in `settings.ini`. Switching back to the next desktop sends t
 | Win+F1 to Win+F9 | Go to virtual desktop 1 to 9 |
 | Win+Left, Win+Right | Move the window to the first or last tile on its screen |
 | Win+Shift+Left, Win+Shift+Right | Move the window to the other screen |
+| Middle click on a title bar | Close the window |
 
 Dragging a window onto another one swaps them. Shortcuts for apps are kept in `shortcuts.txt`, which is written on the first start. A line looks like `Win+F = firefox.exe | Firefox`, and changes work as soon as the file is saved.
 
@@ -45,7 +56,7 @@ The number of columns and rows, the gap between windows, and the lists of progra
 
 ## Tests
 
-`pwsh -File tests\run.ps1` runs them all in about 20 seconds. They work on invisible desktops, so nothing on the screen moves. One of them also checks the tiler beside [Frameless](https://github.com/JonathanJiWu/frameless-windows), if that is on the PC.
+`pwsh -File tests\run.ps1` runs them all in about half a minute. They work on invisible desktops, so nothing on the screen moves. One of them also checks the tiler beside [Frameless](https://github.com/JonathanJiWu/frameless-windows), if that is on the PC.
 
 ## More
 

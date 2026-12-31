@@ -25,6 +25,7 @@ Test("what you see of each window fills its tile", VisibleAreaFillsTile)
 Test("the two tools do not undo each other's work", NoTugOfWar)
 Test("re-tiling moves nothing that is already in place", RetileIsCalm)
 Test("divided tiles are filled as well, although they touch only one edge of the screen", DividedTiles)
+Test("where it has taken a title bar away, a middle click at the top closes the window", ClosedAtTheTop)
 ProcessClose(framelessPid), ProcessWaitClose(framelessPid, 3)
 try DirDelete(folder, true)
 Finish()
@@ -76,6 +77,20 @@ DividedTiles() {
     Sleep(400), Moves.Start(w), Sleep(1000)
     Expect(Moves.Most() " " (All() = wanted), "0 1", "moves in a calm second, and still in place")
     whenFull := "next desktop"
+}
+
+ClosedAtTheTop() {
+    for kind, options in Map("a window that can be resized", "", "one of a fixed size", "-Resize") {
+        hwnd := AppWindow(kind, options)
+        Within(() => InStr(Seen(hwnd), "(")), Sleep(500)
+        r := VisibleRect(hwnd), x := r.x + r.w // 2
+        Expect(PartAt(x, r.y + 2, &at) " " PartAt(x, r.y + 20, &at), "1 1", kind " has its inside at the top")
+        MiddleClick(x, r.y + 40), Sleep(CLICK_PAUSE_MS + 60)
+        Expect(DllCall("IsWindow", "Ptr", hwnd), 1, kind " after a click 40 px below the top: open")
+        MiddleClick(x, r.y + 10)
+        Expect(Within(() => !DllCall("IsWindow", "Ptr", hwnd)) < 9999, true, kind " closes")
+        Sleep(CLICK_PAUSE_MS + 60)
+    }
 }
 
 RetileIsCalm() {

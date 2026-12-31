@@ -19,14 +19,17 @@
  *   Win+Left, Win+Right                 First or last tile on its screen
  *   Win+Shift+Left, Win+Shift+Right     The other screen
  *
+ * A middle click on a title bar closes the window, the way it closes a tab in a browser.
+ *
  * How it works: Tidy() compares the windows that are really on screen with the places it remembers and corrects
  * the difference. It runs when something happens, and a few times a second anyway, so nothing stays out of step.
  */
 
 #Requires AutoHotkey v2.0
 #SingleInstance Force
+#HotIfTimeout 300    ; The mouse waits while LookUnderPointer() answers, but never longer than this
 
-VERSION := "1.0.0"
+VERSION := "1.1.0"
 
 ; =========================
 ; SETTINGS
@@ -40,12 +43,21 @@ DESKTOP_SETTLE_MS := 300     ; After a switch to another desktop, wait until its
 SCREENS_SETTLE_MS := 800     ; After a screen has come, gone or changed size, wait until Windows is done with it
 CHECK_EVERY_MS := 250        ; How often to look, even if Windows has not reported anything
 INSIST_MS := 10000           ; An app that leaves its tile again within this time counts as insisting on its place
+CLICK_PAUSE_MS := 700        ; A middle click closes a window only this long after the last one, so that closing several tabs
+                             ; quickly, or a double click, never closes more than was meant
+SCROLL_PAUSE_MS := 10000     ; Nor this soon after one inside the same window: the first may have started automatic scrolling
+CLICK_SLACK_PX := 10         ; How far the pointer may move while the button is down
+TITLE_ROW_PX := 44           ; A title bar is no further than this from the top of its window. Firefox also calls the empty places
+                             ; beside the address bar and the bookmarks a title bar, and a near miss there must not close it
 
 ; What happens when every tile on a desktop is taken. Choose it from the tray icon; the choice is kept in settings.ini.
 ;   "next desktop"    A new window goes to the next virtual desktop
 ;   "divide"          It stays here, and the windows that are here are divided further
 whenFull := "next desktop"
 SETTINGS_FILE := A_ScriptDir "\settings.ini"
+
+; Does a middle click on a title bar close the window? Switch it on and off from the tray icon; also kept in settings.ini.
+middleCloses := true
 
 ; Programs that are never tiled (lowercase)
 IGNORED_PROCESSES := [
@@ -199,11 +211,24 @@ SetWhenFull(choice) {
     }
 }
 
+; Chooses whether a middle click on a title bar closes the window, and remembers it
+SetMiddleClick(closes) {
+    global middleCloses := closes
+
+    try {
+        IniWrite(closes ? "yes" : "no", SETTINGS_FILE, "AutoTiler", "MiddleClickCloses")
+    }
+    WatchMiddleButton()
+    Tray.Update()
+    Notice.Show(closes ? "A middle click on a title bar closes the window" : "A middle click closes no windows")
+}
+
 LoadSettings() {
-    global whenFull
+    global whenFull, middleCloses
 
     choice := IniRead(SETTINGS_FILE, "AutoTiler", "WhenFull", "")
     whenFull := choice = "divide" ? "divide" : "next desktop"
+    middleCloses := IniRead(SETTINGS_FILE, "AutoTiler", "MiddleClickCloses", "") != "no"
 }
 
 TogglePause(*) {
@@ -1588,6 +1613,181 @@ ShortTitle(hwnd) {
 }
 
 ; =========================
+; CLOSING WITH THE MIDDLE BUTTON
+; =========================
+
+underPointer := 0                     ; {at, x, y, hwnd, title, inside}: what was under the pointer when the button went down
+pressed := 0                          ; The same, from then until the button is let go
+lastClick := {at: 0, scrolling: 0}    ; When the last middle click was, and the window it may have set scrolling
+
+; Has AutoHotkey report the middle button only while that is needed. During a game the mouse is left completely alone.
+WatchMiddleButton() {
+    static watching := false
+    global pressed
+
+    active := Sys.Active()
+    wanted := middleCloses && !IsGame(active) && !IsFullscreen(active)
+    if (wanted != watching) {
+        watching := wanted
+        pressed := 0
+        Sys.WatchMiddleButton(wanted)
+    }
+}
+
+; AutoHotkey asks this when the button goes down, and waits before it passes the click on. So this sees what the user saw. A
+; moment later a tab may be gone, with the empty title bar in its place.
+LookUnderPointer(*) {
+    global underPointer
+
+    UsePixels()
+    Sys.Cursor(&x, &y)
+    part := PartAt(x, y, &hwnd)
+    rect := VisibleRect(hwnd)
+    underPointer := {at: A_TickCount, x: x, y: y, hwnd: hwnd, title: IsTitleBar(hwnd, part, x, y)
+        , inside: rect && y >= rect.y + TITLE_ROW_PX}
+    return true
+}
+
+; Comes right after that, unless the answer took too long
+OnMiddleDown(*) {
+    global pressed := underPointer
+}
+
+; The program under the pointer gets every click as well. This only closes the window if the click was on its title bar.
+OnMiddleUp(*) {
+    global pressed, lastClick
+
+    press := pressed
+    pressed := 0
+    if (!press) {
+        return
+    }
+    Sys.Cursor(&x, &y)
+    still := Abs(x - press.x) <= CLICK_SLACK_PX && Abs(y - press.y) <= CLICK_SLACK_PX
+    before := lastClick
+    lastClick := {at: A_TickCount, scrolling: still && press.inside ? press.hwnd : 0}
+    pause := press.at - before.at
+    if (!still || !press.title || pause < CLICK_PAUSE_MS || (pause < SCROLL_PAUSE_MS && before.scrolling = press.hwnd)) {
+        return
+    }
+    part := PartAt(x, y, &hwnd)
+    if (hwnd = press.hwnd && IsTitleBar(hwnd, part, x, y)) {
+        Sys.AskToClose(hwnd)
+    }
+}
+
+; Which part of a window is at this point? 1 is the inside, 2 the title bar, and so on (see WM_NCHITTEST). hwnd is that
+; window, or 0 if there is none or it does not answer.
+PartAt(x, y, &hwnd) {
+    static GA_ROOT := 2
+
+    hwnd := DllCall("GetAncestor", "Ptr", DllCall("WindowFromPoint", "Int64", (y << 32) | (x & 0xFFFFFFFF), "Ptr"), "UInt", GA_ROOT, "Ptr")
+    part := hwnd ? AskForPart(hwnd, x, y) : 0
+    if (!part) {
+        hwnd := 0
+    }
+    return part
+}
+
+; Asks the way Windows does for a real click: first what is inside the window, from front to back, and the window itself only
+; if nothing in there wants the click. WindowFromPoint does not find everything inside. In Windows Terminal it misses the
+; tabs, and the window around them calls every place its title bar.
+AskForPart(hwnd, x, y) {
+    static WM_NCHITTEST := 0x84, HTTRANSPARENT := 0xFFFF, SMTO_ABORTIFHUNG := 0x2, GW_CHILD := 5, GW_HWNDNEXT := 2
+    static GWL_STYLE := -16, WS_VISIBLE := 0x10000000, WS_DISABLED := 0x8000000
+    static GWL_EXSTYLE := -20, LETS_CLICKS_THROUGH := 0x80020    ; WS_EX_LAYERED and WS_EX_TRANSPARENT together
+
+    inner := DllCall("GetWindow", "Ptr", hwnd, "UInt", GW_CHILD, "Ptr")
+    while (inner) {
+        if ((DllCall("GetWindowLongW", "Ptr", inner, "Int", GWL_STYLE, "UInt") & (WS_VISIBLE | WS_DISABLED)) = WS_VISIBLE
+            && (DllCall("GetWindowLongW", "Ptr", inner, "Int", GWL_EXSTYLE, "UInt") & LETS_CLICKS_THROUGH) != LETS_CLICKS_THROUGH
+            && IsInside(inner, x, y)) {
+            part := AskForPart(inner, x, y)
+            if (part != HTTRANSPARENT) {
+                return part
+            }
+        }
+        inner := DllCall("GetWindow", "Ptr", inner, "UInt", GW_HWNDNEXT, "Ptr")
+    }
+    answered := DllCall("SendMessageTimeoutW", "Ptr", hwnd, "UInt", WM_NCHITTEST, "Ptr", 0
+        , "Ptr", (y & 0xFFFF) << 16 | (x & 0xFFFF), "UInt", SMTO_ABORTIFHUNG, "UInt", 100, "Ptr*", &part := 0)
+    return answered ? part & 0xFFFF : 0
+}
+
+IsInside(hwnd, x, y) {
+    rect := Buffer(16, 0)
+    return DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect) && x >= NumGet(rect, 0, "Int") && y >= NumGet(rect, 4, "Int")
+        && x < NumGet(rect, 8, "Int") && y < NumGet(rect, 12, "Int")
+}
+
+; Is this part of this window its title bar?
+IsTitleBar(hwnd, part, x, y) {
+    static HTCAPTION := 2, HTSYSMENU := 3, HTTOP := 12, HTCLOSE := 20
+
+    try {
+        if (!hwnd || HasItem(SHELL_CLASSES, WinGetClass(hwnd)) || IsGame(hwnd) || IsFullscreen(hwnd) || !CanClose(hwnd)) {
+            return false
+        }
+    } catch {
+        return false    ; It has just closed
+    }
+    rect := VisibleRect(hwnd)
+    if (!rect || y >= rect.y + TITLE_ROW_PX) {
+        return false
+    }
+    if (part = HTTOP) {    ; The edge for resizing. It belongs to what is just below, which can be a tab
+        part := PartAt(x, rect.y + TitleHeight() // 2, &below)
+        if (below != hwnd) {
+            return false
+        }
+    }
+    return part = HTCAPTION || part = HTSYSMENU || part = HTCLOSE || HadTitleBarAt(hwnd, part, y, rect)
+}
+
+; Would the X of this window work? Not while the window waits for a dialog of its own, and not if the X is greyed out.
+CanClose(hwnd) {
+    static SC_CLOSE := 0xF060, MF_GRAYED := 1, MF_DISABLED := 2, MISSING := 0xFFFFFFFF
+
+    menu := DllCall("GetSystemMenu", "Ptr", hwnd, "Int", false, "Ptr")
+    state := menu ? DllCall("GetMenuState", "Ptr", menu, "UInt", SC_CLOSE, "UInt", 0, "UInt") : 0
+    return DllCall("IsWindowEnabled", "Ptr", hwnd) && state != MISSING && !(state & (MF_GRAYED | MF_DISABLED))
+}
+
+; Has Frameless taken a title bar away that was here? What is at the top of the window now, such as the menu bar, then counts
+; as one. This is not about programs that draw their own: there, Frameless leaves the title bar alone, and what is beside it
+; can be a tab.
+HadTitleBarAt(hwnd, part, y, rect) {
+    static HTCLIENT := 1, HTMENU := 5, WS_CAPTION := 0xC00000
+
+    return (part = HTMENU || (part = HTCLIENT && !DllCall("GetMenu", "Ptr", hwnd, "Ptr")))
+        && (DllCall("GetPropW", "Ptr", hwnd, "Str", "Frameless.OriginalStyle", "Ptr") & WS_CAPTION) = WS_CAPTION
+        && y < rect.y + TitleHeight() && !DrawsTitleBar(hwnd, rect)
+}
+
+; Does the program draw a title bar of its own, with an empty place to drag it by or with buttons? If it does not answer in
+; time, the click is left to the program.
+DrawsTitleBar(hwnd, rect) {
+    static HTCAPTION := 2, HTMINBUTTON := 8, HTMAXBUTTON := 9, HTCLOSE := 20, STEPS := 48
+
+    start := A_TickCount
+    Loop STEPS {
+        part := PartAt(rect.x + rect.w * (2 * A_Index - 1) // (2 * STEPS), rect.y + TitleHeight() // 2, &at)
+        if (!part || A_TickCount - start > 100
+            || (at = hwnd && (part = HTCAPTION || part = HTMINBUTTON || part = HTMAXBUTTON || part = HTCLOSE))) {
+            return true
+        }
+    }
+    return false
+}
+
+; How tall Windows draws a title bar
+TitleHeight() {
+    static SM_CYCAPTION := 4, SM_CYSIZEFRAME := 33, SM_CXPADDEDBORDER := 92
+
+    return SysGet(SM_CYCAPTION) + SysGet(SM_CYSIZEFRAME) + SysGet(SM_CXPADDEDBORDER)
+}
+
+; =========================
 ; VIRTUAL DESKTOPS
 ; =========================
 
@@ -1849,18 +2049,20 @@ LooksLikeGame(path, class) {
     return HasItem(GAME_CLASSES, class) || Sys.KnownGames().Has(path)
 }
 
+; The taskbars and the desktop
+SHELL_CLASSES := ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
+
 ; Is this window in full screen, like a game or a video? Covering the monitor is not enough: when the taskbar hides itself, a
 ; maximized window does that too, and so does a window that has the screen to itself. But a program that goes full screen
 ; drops its resize border. Some games keep it.
 IsFullscreen(hwnd) {
     static WS_THICKFRAME := 0x40000
-    static SHELL := ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"]
 
     if (!hwnd) {
         return false
     }
     try {
-        if ((WinGetStyle(hwnd) & WS_THICKFRAME && !IsGame(hwnd)) || HasItem(SHELL, WinGetClass(hwnd))) {
+        if ((WinGetStyle(hwnd) & WS_THICKFRAME && !IsGame(hwnd)) || HasItem(SHELL_CLASSES, WinGetClass(hwnd))) {
             return false
         }
         WinGetPos(&x, &y, &w, &h, hwnd)
@@ -2049,6 +2251,22 @@ class Sys {
     ; Switches a shortcut on or off. With $ it comes before Windows' own use of the same keys.
     static Bind(keys, action) => Hotkey("$" keys, action, "On")
     static Unbind(keys) => Hotkey("$" keys, "Off")
+
+    ; Has the middle button reported, or stops that. Programs get the clicks as well (~). While it is off, AutoHotkey does not
+    ; watch the mouse at all.
+    static WatchMiddleButton(on) {
+        HotIf(LookUnderPointer)
+        Hotkey("~MButton", OnMiddleDown, on ? "On" : "Off")
+        HotIf()
+        Hotkey("~MButton Up", OnMiddleUp, on ? "On" : "Off")
+    }
+
+    ; The same as a click on the X: the program may ask whether to save, or refuse
+    static AskToClose(hwnd) {
+        static WM_SYSCOMMAND := 0x112, SC_CLOSE := 0xF060
+
+        DllCall("PostMessageW", "Ptr", hwnd, "UInt", WM_SYSCOMMAND, "Ptr", SC_CLOSE, "Ptr", 0)
+    }
 
     static IsHoldingKeys() {
         for key in ["LCtrl", "RCtrl", "LAlt", "RAlt", "LShift", "RShift", "LWin", "RWin"] {
@@ -2542,6 +2760,7 @@ IsSameApp(what, other) {
 ; The icon in the taskbar and its menu
 class Tray {
     static PAUSE := "Pause tiling`tCtrl+Win+P", NEXT := "Use the next desktop", DIVIDE := "Keep dividing this desktop"
+    static CLOSES := "Close windows with a middle click"
     static full := Menu()    ; What happens when every tile is taken
 
     static SetUp() {
@@ -2554,6 +2773,7 @@ class Tray {
         this.full.Add(this.NEXT, (*) => SetWhenFull("next desktop"), "Radio")
         this.full.Add(this.DIVIDE, (*) => SetWhenFull("divide"), "Radio")
         menu.Add("When a desktop is full", this.full)
+        menu.Add(this.CLOSES, (*) => SetMiddleClick(!middleCloses))
         menu.Add()
         menu.Add("Shortcuts", (*) => ShortcutWindow.Open())
         menu.Add("Reload", (*) => Reload())
@@ -2567,10 +2787,12 @@ class Tray {
     }
 
     static Update() {
-        if (paused) {
-            A_TrayMenu.Check(this.PAUSE)
-        } else {
-            A_TrayMenu.Uncheck(this.PAUSE)
+        for item, on in Map(this.PAUSE, paused, this.CLOSES, middleCloses) {
+            if (on) {
+                A_TrayMenu.Check(item)
+            } else {
+                A_TrayMenu.Uncheck(item)
+            }
         }
         this.full.Uncheck(whenFull = "divide" ? this.NEXT : this.DIVIDE)
         this.full.Check(whenFull = "divide" ? this.DIVIDE : this.NEXT)
@@ -2625,6 +2847,9 @@ ShortcutText() {
             text .= shortcut.label ":  " shortcut.does "`n"
         }
     }
+    if (middleCloses) {
+        text .= "Middle click on a title bar:  Close that window`n"
+    }
     return text "`nWindows' own shortcuts move a window to another tile:`n"
         . "Win+Left or Win+Right:  First or last tile on its screen`n"
         . "Win+Shift+Left or Win+Shift+Right:  The other screen"
@@ -2672,6 +2897,7 @@ Look() {
     static count := 0
 
     Tidy()
+    WatchMiddleButton()
     if (Mod(++count, 8) = 0) {    ; About every 2 seconds
         CheckShortcutFile()
     }

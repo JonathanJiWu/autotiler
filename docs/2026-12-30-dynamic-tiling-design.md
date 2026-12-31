@@ -11,6 +11,7 @@ The tiler should keep windows tidy without help. Today it does not: re-tile reve
 - When a window closes, the others **spread out** to fill the screen, and the layout is **dynamic**.
 - The big screen holds up to 3 columns and the portrait screen up to 2 rows. A sixth window goes to the next virtual desktop.
 - The existing shortcuts and the single AutoHotkey script stay.
+- A middle click closes a window, system-wide, the way it closes a tab in a browser.
 - What happens when every tile is taken is an option: use the next virtual desktop, or keep all windows here and go on dividing the existing ones. The first is the default.
 
 ## How it behaves
@@ -100,6 +101,18 @@ Added on 2026-12-30 at the user's request for "an easy way to add new shortcuts"
 - Keys need Win, or two of Ctrl, Alt and Shift, so that typing is never affected. The tiler's own keys, Win+L and Win+Arrow cannot be used. If Windows uses a combination itself, the window says so and lets you replace it.
 - While it waits for your keys, the window takes the whole keyboard. It gives it back as soon as your keys are up, when you go to another window, and after 15 seconds at the latest.
 
+## Closing with the middle button
+
+Added on 2026-12-31. A middle click on a title bar does what a click on the X does. Inside a window the button stays with the program: middle clicks there open links, close tabs, start scrolling, paste or turn a model.
+
+- **What counts as the title bar** is what the window itself says (`WM_NCHITTEST`), so an empty place beside the tabs counts and a tab does not. Windows is asked the way it handles a real click, from the innermost window outwards. `WindowFromPoint` alone misses the tabs of Windows Terminal, and the window around them calls every place its title bar.
+- **Only the top 44 pixels count.** Firefox also calls the empty places beside the address bar and the bookmarks a title bar, and a near miss there would close the browser.
+- **The top edge** belongs to what is just below it, so the pointer can be thrown against the top of the screen.
+- **Where Frameless has removed a title bar,** the menu bar or the top 27 pixels count, unless the program draws a title bar of its own.
+- **Left alone:** games, full-screen programs, the taskbar and the desktop, windows that wait for a dialog of their own, and windows whose X is greyed out.
+
+The program gets every click as well, so nothing that uses the button stops working. AutoHotkey asks the tiler before it passes the press on. The answer therefore describes what the user saw, not what is there after a tab has closed. While a game is in front, or when this is switched off, AutoHotkey does not watch the mouse at all.
+
 ## Decisions made while building
 
 What was decided along the way, and what it costs if it turns out to be wrong.
@@ -114,6 +127,9 @@ What was decided along the way, and what it costs if it turns out to be wrong.
 | When you send a window to another desktop, its neighbors wait half a second before they spread out. Otherwise they would move during every desktop switch | A short delay |
 | A split you made by hand belongs to the places, not the windows | Swapping two windows of different width swaps the widths |
 | An app that insists on its place is corrected at most 5 times, one that refuses its size at most 3 times | It stays where it wants until the layout changes |
+| A middle click closes nothing in the first 0.7 seconds after another one. Without that, closing tabs quickly at the same place would end with the whole window, and a double click would also close the neighbor that spreads out under the pointer | You have to wait a moment before you close the next window |
+| After a middle click inside a window, the next one on its title bar closes nothing for 10 seconds, because it may only end automatic scrolling | A second click is needed if you were not scrolling |
+| The button closes a window only on its title bar, not everywhere in it | A window needs a more exact click. Everywhere would break links, tabs, scrolling and Blender |
 | Everything in `C:\games` and in Steam folders counts as a game, except the programs in `NOT_GAMES` | A normal program from there is not tiled until it is added to that list |
 
-Not tested, because it needs a real desktop session: the actual Win+Arrow keys with Windows' snap suggestions, start at sign-in, an Explorer restart, and moving windows between real virtual desktops. The last one uses the same DLL calls as the old version.
+Not tested, because it needs a real desktop session: the actual Win+Arrow keys with Windows' snap suggestions, start at sign-in, and an Explorer restart.
